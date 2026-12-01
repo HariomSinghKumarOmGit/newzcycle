@@ -1,0 +1,171 @@
+"""Supabase PostgREST + Storage helper for unattended cloud operation."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from config import Settings
+
+log = logging.getLogger("ignews.supabase")
+
+
+class SupabaseStore:
+    """Lightweight Supabase REST & Storage client (zero extra SDK bloat)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.url = settings.supabase_url
+        self.key = settings.supabase_service_role_key
+        self.bucket = settings.supabase_storage_bucket or "ig-media"
+        self.enabled = bool(self.url and self.key)
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        h = {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+        }
+        if extra:
+            h.update(extra)
+        return h
+
+    def is_story_processed(self, story_id: str, language: str) -> bool:
+        if not self.enabled:
+            return False
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/generated_posts",
+                headers=self._headers(),
+                params={
+                    "story_id": f"eq.{story_id}",
+                    "language": f"eq.{language}",
+                    "select": "id,status",
+                    "limit": "1",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                rows = resp.json()
+                return bool(rows)
+        except Exception as exc:
+            log.warning("Supabase check failed: %s", exc)
+        return False
+
+    def upsert_story(self, story: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        payload = {
+            "story_id": story["story_id"],
+            "language": story.get("language", "en"),
+            "title": story["title"],
+            "summary": story.get("summary", ""),
+            "url": story["url"],
+            "primary_source": story.get("primary_source", ""),
+            "sources": story.get("sources", []),
+            "image_url": story.get("image_url", ""),
+            "image_candidates": story.get("image_candidates", []),
+            "psychology_score": int(story.get("psychology_score", 0)),
+            "psychology_tags": story.get("psychology_tags", []),
+            "age_label": story.get("age_label", "Recent"),
+            "scraped_at": story.get("scraped_at") or datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            requests.post(
+                f"{self.url}/rest/v1/stories",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "story_id,language"},
+                json=payload,
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("Supabase upsert_story error: %s", exc)
+
+    def upload_media(self, local_path: Path, object_key: str, content_type: str) -> str:
+        """Upload file to Supabase public Storage bucket and return public URL."""
+        if not self.enabled:
+            return ""
+        endpoint = f"{self.url}/storage/v1/object/{self.bucket}/{object_key}"
+        headers = {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": content_type,
+            "x-upsert": "true",
+        }
+        resp = requests.post(endpoint, headers=headers, data=local_path.read_bytes(), timeout=60)
+        if resp.status_code not in (200, 201):
+            raise RuntimeError(f"Supabase storage upload failed ({resp.status_code}): {resp.text[:300]}")
+        return f"{self.url}/storage/v1/object/public/{self.bucket}/{object_key}"
+
+    def delete_media(self, object_keys: list[str]) -> None:
+        if not self.enabled or not object_keys:
+            return
+        try:
+            requests.delete(
+                f"{self.url}/storage/v1/object/{self.bucket}",
+                headers=self._headers(),
+                json={"prefixes": object_keys},
+                timeout=15,
+            )
+        except Exception as exc:
+            log.warning("Supabase storage cleanup failed: %s", exc)
+
+    def save_generated_post(self, record: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            requests.post(
+                f"{self.url}/rest/v1/generated_posts",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "story_id,language"},
+                json=record,
+                timeout=12,
+            )
+        except Exception as exc:
+            log.warning("Supabase save_generated_post failed: %s", exc)
+
+    def get_ig_account(self, account_key: str) -> dict[str, Any] | None:
+        if not self.enabled:
+            return None
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/ig_accounts",
+                headers=self._headers(),
+                params={"account_key": f"eq.{account_key}", "limit": "1"},
+                timeout=10,
+            )
+            if resp.status_code == 200 and resp.json():
+                return resp.json()[0]
+        except Exception as exc:
+            log.warning("Supabase get_ig_account failed: %s", exc)
+        return None
+
+    def upsert_ig_account(self, account_key: str, fields: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            requests.post(
+                f"{self.url}/rest/v1/ig_accounts",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "account_key"},
+                json={"account_key": account_key, **fields},
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("Supabase upsert_ig_account failed: %s", exc)
+
+    def log_pipeline_run(self, run_data: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            requests.post(
+                f"{self.url}/rest/v1/pipeline_runs",
+                headers=self._headers({"Prefer": "return=minimal"}),
+                json=run_data,
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("Supabase log_pipeline_run failed: %s", exc)

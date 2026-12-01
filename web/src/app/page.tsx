@@ -1,0 +1,608 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { getBrowserSupabase } from "@/lib/supabase";
+import {
+  CheckCircle2,
+  Flame,
+  Image as ImageIcon,
+  LogOut,
+  Music,
+  Play,
+  RefreshCw,
+  Shield,
+  Sparkles,
+  Users,
+} from "lucide-react";
+
+type Profile = { id: string; email: string; full_name: string; role: "admin" | "editor" | "viewer" };
+type Story = {
+  id: string;
+  story_id: string;
+  language: "en" | "hi";
+  title: string;
+  summary: string;
+  url: string;
+  primary_source: string;
+  image_url: string;
+  psychology_score: number;
+  psychology_tags: string[];
+  age_label: string;
+};
+type GeneratedPost = {
+  id: string;
+  story_id: string;
+  language: "en" | "hi";
+  template_name: string;
+  pillar: string;
+  kicker: string;
+  headline_top: string;
+  headline_highlight: string;
+  subheadline: string;
+  debate_cta: string;
+  caption: string;
+  ai_provider: string;
+  character_provider: string;
+  source_image_url: string;
+  music_track: string;
+  post_image_url: string;
+  reel_video_url: string;
+  status: string;
+  created_at: string;
+};
+type IgAccount = {
+  account_key: string;
+  display_name: string;
+  language: string;
+  ig_user_id: string;
+  token_expires_at: string | null;
+  last_refreshed_at: string | null;
+  auto_publish: boolean;
+  music_mode: string;
+};
+type PipelineRun = {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  processed_count: number;
+  error_count: number;
+  status: string;
+};
+type AccessRow = { user_id: string; scraper_id: string; can_run: boolean; can_publish: boolean };
+
+export default function DashboardPage() {
+  const supabase = useMemo(() => getBrowserSupabase(), []);
+
+  const [sessionToken, setSessionToken] = useState<string>("");
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authMsg, setAuthMsg] = useState("");
+
+  const [tab, setTab] = useState<"posts" | "stories" | "admin">("posts");
+  const [langFilter, setLangFilter] = useState<"all" | "en" | "hi">("all");
+  const [stories, setStories] = useState<Story[]>([]);
+  const [posts, setPosts] = useState<GeneratedPost[]>([]);
+  const [runs, setRuns] = useState<PipelineRun[]>([]);
+  const [users, setUsers] = useState<Profile[]>([]);
+  const [scrapers, setScrapers] = useState<{ id: string; name: string; language: string }[]>([]);
+  const [accessRows, setAccessRows] = useState<AccessRow[]>([]);
+  const [igAccounts, setIgAccounts] = useState<IgAccount[]>([]);
+  const [tokenInputs, setTokenInputs] = useState<Record<string, { uid: string; token: string }>>({});
+
+  const [busy, setBusy] = useState(false);
+  const [statusBanner, setStatusBanner] = useState("");
+
+  const loadData = useCallback(
+    async (token: string, userId: string) => {
+      if (!supabase) return;
+      const [{ data: prof }, { data: st }, { data: gp }, { data: pr }] = await Promise.all([
+        supabase.from("profiles").select("*").eq("id", userId).single(),
+        supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
+        supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
+        supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
+      ]);
+
+      if (prof) setProfile(prof as Profile);
+      setStories((st as Story[]) || []);
+      setPosts((gp as GeneratedPost[]) || []);
+      setRuns((pr as PipelineRun[]) || []);
+
+      if (prof?.role === "admin") {
+        const [accRes, igRes] = await Promise.all([
+          fetch("/api/admin/access", { headers: { Authorization: `Bearer ${token}` } }),
+          fetch("/api/admin/ig", { headers: { Authorization: `Bearer ${token}` } }),
+        ]);
+        if (accRes.ok) {
+          const accJson = await accRes.json();
+          setUsers(accJson.users || []);
+          setScrapers(accJson.scrapers || []);
+          setAccessRows(accJson.access || []);
+        }
+        if (igRes.ok) {
+          const igJson = await igRes.json();
+          const list: IgAccount[] = igJson.accounts || [];
+          setIgAccounts(list);
+          const init: Record<string, { uid: string; token: string }> = {};
+          for (const a of list) init[a.account_key] = { uid: a.ig_user_id || "", token: "" };
+          setTokenInputs(init);
+        }
+      }
+    },
+    [supabase]
+  );
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session) {
+        setSessionToken(data.session.access_token);
+        loadData(data.session.access_token, data.session.user.id);
+      }
+    });
+  }, [supabase, loadData]);
+
+  async function handleAuth(e: React.FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    setAuthMsg("");
+    const fn =
+      authMode === "signin"
+        ? supabase.auth.signInWithPassword({ email, password })
+        : supabase.auth.signUp({ email, password });
+    const { data, error } = await fn;
+    if (error) {
+      setAuthMsg(error.message);
+      return;
+    }
+    if (data.session) {
+      setSessionToken(data.session.access_token);
+      loadData(data.session.access_token, data.session.user.id);
+    } else {
+      setAuthMsg("Check your email to confirm your account, then sign in.");
+    }
+  }
+
+  async function triggerPipeline(publish: boolean) {
+    if (!sessionToken) return;
+    setBusy(true);
+    setStatusBanner("Dispatching cloud news extraction, AI art & Reel music pipeline...");
+    try {
+      const res = await fetch("/api/trigger", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ lang: langFilter, count: 2, publish }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Trigger failed");
+      setStatusBanner(`Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"}`);
+    } catch (err) {
+      setStatusBanner(err instanceof Error ? err.message : "Failed to trigger worker");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleAccess(userId: string, scraperId: string, granted: boolean) {
+    await fetch("/api/admin/access", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        action: granted ? "revoke" : "grant",
+        user_id: userId,
+        scraper_id: scraperId,
+        can_run: true,
+        can_publish: true,
+      }),
+    });
+    if (profile) loadData(sessionToken, profile.id);
+  }
+
+  async function saveIgAccount(acc: IgAccount) {
+    const vals = tokenInputs[acc.account_key] || { uid: acc.ig_user_id, token: "" };
+    const res = await fetch("/api/admin/ig", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({
+        account_key: acc.account_key,
+        ig_user_id: vals.uid,
+        access_token: vals.token,
+        auto_publish: acc.auto_publish,
+      }),
+    });
+    if (res.ok && profile) {
+      setStatusBanner(`Saved IG Graph API connection for ${acc.display_name}`);
+      loadData(sessionToken, profile.id);
+    }
+  }
+
+  if (!supabase) {
+    return (
+      <main style={{ maxWidth: 720, margin: "72px auto", padding: 28, background: "#11151e", border: "1px solid #232b3b", borderRadius: 16 }}>
+        <h1 style={{ fontSize: 22, marginBottom: 10 }}>IGnews Automator — Cloud Setup Required</h1>
+        <p style={{ color: "#94a3b8", lineHeight: 1.6 }}>
+          Add <code>NEXT_PUBLIC_SUPABASE_URL</code>, <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>, and{" "}
+          <code>SUPABASE_SERVICE_ROLE_KEY</code> to <code>web/.env.local</code> (or Vercel Environment Variables), and run{" "}
+          <code>supabase/migrations/001_schema.sql</code> in Supabase SQL Editor.
+        </p>
+      </main>
+    );
+  }
+
+  if (!sessionToken || !profile) {
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
+        <form
+          onSubmit={handleAuth}
+          style={{
+            width: "100%",
+            maxWidth: 400,
+            background: "#11151e",
+            border: "1px solid #232b3b",
+            borderRadius: 16,
+            padding: 28,
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ width: 32, height: 32, borderRadius: 8, background: "#e11d48", display: "grid", placeItems: "center", fontWeight: 800 }}>
+              UD
+            </span>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 16 }}>IGnews Automator</div>
+              <div style={{ color: "#94a3b8", fontSize: 12 }}>Hindi + English Cloud News Studio</div>
+            </div>
+          </div>
+
+          <input
+            type="email"
+            required
+            placeholder="Email address"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #232b3b", background: "#080a0f", color: "#fff" }}
+          />
+          <input
+            type="password"
+            required
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #232b3b", background: "#080a0f", color: "#fff" }}
+          />
+          {authMsg && <div style={{ color: "#f59e0b", fontSize: 13 }}>{authMsg}</div>}
+          <button
+            type="submit"
+            style={{ padding: "11px 16px", borderRadius: 8, border: "none", background: "#e11d48", color: "#fff", fontWeight: 700, cursor: "pointer" }}
+          >
+            {authMode === "signin" ? "Sign In" : "Create Account (First user = Admin)"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}
+            style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: 13, cursor: "pointer" }}
+          >
+            {authMode === "signin" ? "Need an account? Sign up" : "Already have an account? Sign in"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  const visiblePosts = posts.filter((p) => langFilter === "all" || p.language === langFilter);
+  const visibleStories = stories.filter((s) => langFilter === "all" || s.language === langFilter);
+
+  return (
+    <div style={{ minHeight: "100vh", padding: "20px 28px", maxWidth: 1360, margin: "0 auto" }}>
+      <header style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 14, paddingBottom: 18, borderBottom: "1px solid #232b3b" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ width: 38, height: 38, borderRadius: 10, background: "linear-gradient(135deg,#e11d48,#881337)", display: "grid", placeItems: "center", fontWeight: 900 }}>
+            UD
+          </span>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>IGnews Cloud Automator</h1>
+            <div style={{ color: "#94a3b8", fontSize: 12 }}>
+              Signed in as {profile.email} ({profile.role})
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          {(["all", "en", "hi"] as const).map((l) => (
+            <button
+              key={l}
+              onClick={() => setLangFilter(l)}
+              style={{
+                padding: "8px 14px",
+                borderRadius: 8,
+                border: "1px solid #232b3b",
+                background: langFilter === l ? "#e11d48" : "#11151e",
+                color: "#fff",
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+            >
+              {l === "all" ? "All (EN + HI)" : l === "en" ? "English" : "हिंदी (Hindi)"}
+            </button>
+          ))}
+
+          <button
+            disabled={busy}
+            onClick={() => triggerPipeline(true)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "9px 16px",
+              borderRadius: 8,
+              border: "none",
+              background: "#10b981",
+              color: "#051b11",
+              fontWeight: 800,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
+            <Play size={15} /> {busy ? "Running..." : "Run Cloud Cycle + Publish"}
+          </button>
+
+          <button
+            onClick={() => loadData(sessionToken, profile.id)}
+            style={{ padding: 9, borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#cbd5e1", cursor: "pointer" }}
+            title="Refresh"
+          >
+            <RefreshCw size={16} />
+          </button>
+
+          <button
+            onClick={() => {
+              supabase.auth.signOut();
+              setSessionToken("");
+              setProfile(null);
+            }}
+            style={{ padding: 9, borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#cbd5e1", cursor: "pointer" }}
+            title="Sign Out"
+          >
+            <LogOut size={16} />
+          </button>
+        </div>
+      </header>
+
+      {statusBanner && (
+        <div style={{ marginTop: 14, padding: "10px 14px", borderRadius: 10, background: "#171d29", border: "1px solid #323d52", fontSize: 13, color: "#facc15" }}>
+          {statusBanner}
+        </div>
+      )}
+
+      <nav style={{ display: "flex", gap: 10, marginTop: 18, marginBottom: 20 }}>
+        <button
+          onClick={() => setTab("posts")}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "9px 16px",
+            borderRadius: 9,
+            border: "1px solid #232b3b",
+            background: tab === "posts" ? "#171d29" : "transparent",
+            color: tab === "posts" ? "#fff" : "#94a3b8",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          <Sparkles size={16} /> Generated Posts & Reels ({visiblePosts.length})
+        </button>
+        <button
+          onClick={() => setTab("stories")}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "9px 16px",
+            borderRadius: 9,
+            border: "1px solid #232b3b",
+            background: tab === "stories" ? "#171d29" : "transparent",
+            color: tab === "stories" ? "#fff" : "#94a3b8",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          <Flame size={16} /> Extracted Stories & Images ({visibleStories.length})
+        </button>
+        {profile.role === "admin" && (
+          <button
+            onClick={() => setTab("admin")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "9px 16px",
+              borderRadius: 9,
+              border: "1px solid #232b3b",
+              background: tab === "admin" ? "#171d29" : "transparent",
+              color: tab === "admin" ? "#fff" : "#94a3b8",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            <Shield size={16} /> Admin Panel & IG Connections
+          </button>
+        )}
+      </nav>
+
+      {tab === "posts" && (
+        <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))", gap: 18 }}>
+          {visiblePosts.map((p) => (
+            <article key={p.id} style={{ background: "#11151e", border: "1px solid #232b3b", borderRadius: 14, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+              <div style={{ padding: "12px 14px", borderBottom: "1px solid #232b3b", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 11, fontWeight: 800, padding: "4px 9px", borderRadius: 6, background: "#e11d48", color: "#fff" }}>
+                  {p.language.toUpperCase()} • {p.template_name}
+                </span>
+                <span style={{ fontSize: 12, color: p.status === "published" ? "#10b981" : "#f59e0b", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <CheckCircle2 size={14} /> {p.status}
+                </span>
+              </div>
+
+              {p.post_image_url?.startsWith("http") ? (
+                <img src={p.post_image_url} alt={p.headline_top} style={{ width: "100%", height: 240, objectFit: "cover" }} />
+              ) : p.source_image_url ? (
+                <img src={p.source_image_url} alt={p.headline_top} style={{ width: "100%", height: 180, objectFit: "cover", opacity: 0.78 }} />
+              ) : null}
+
+              <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: "#f59e0b" }}>{p.kicker}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, lineHeight: 1.25 }}>
+                  {p.headline_top} <span style={{ color: "#facc15" }}>{p.headline_highlight}</span>
+                </div>
+                <p style={{ margin: 0, fontSize: 13, color: "#94a3b8" }}>{p.subheadline}</p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6, fontSize: 11, color: "#cbd5e1" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "4px 8px", borderRadius: 6, background: "#171d29" }}>
+                    <Music size={12} /> {p.music_track || "Auto Mood Bed"}
+                  </span>
+                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "#171d29" }}>
+                    Char: {p.character_provider || "studio-svg"}
+                  </span>
+                </div>
+              </div>
+            </article>
+          ))}
+          {visiblePosts.length === 0 && (
+            <div style={{ color: "#94a3b8", padding: 24 }}>No generated posts yet. Click &ldquo;Run Cloud Cycle + Publish&rdquo; above.</div>
+          )}
+        </section>
+      )}
+
+      {tab === "stories" && (
+        <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))", gap: 16 }}>
+          {visibleStories.map((s) => (
+            <article key={s.id} style={{ background: "#11151e", border: "1px solid #232b3b", borderRadius: 14, overflow: "hidden" }}>
+              {s.image_url ? (
+                <img src={s.image_url} alt={s.title} style={{ width: "100%", height: 180, objectFit: "cover" }} />
+              ) : (
+                <div style={{ height: 110, display: "grid", placeItems: "center", background: "#080a0f", color: "#64748b" }}>
+                  <ImageIcon size={24} />
+                </div>
+              )}
+              <div style={{ padding: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#f59e0b", fontWeight: 700, marginBottom: 6 }}>
+                  <span>{s.language.toUpperCase()} • {s.primary_source}</span>
+                  <span>Score {s.psychology_score}/100</span>
+                </div>
+                <a href={s.url} target="_blank" rel="noreferrer" style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.35, display: "block", marginBottom: 8 }}>
+                  {s.title}
+                </a>
+                <p style={{ margin: 0, fontSize: 12.5, color: "#94a3b8" }}>{s.summary}</p>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {tab === "admin" && profile.role === "admin" && (
+        <div style={{ display: "grid", gap: 22 }}>
+          <section style={{ background: "#11151e", border: "1px solid #232b3b", borderRadius: 14, padding: 20 }}>
+            <h2 style={{ margin: "0 0 12px", fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
+              <Users size={18} /> Per-User Scraper Access Control
+            </h2>
+            <div style={{ display: "grid", gap: 10 }}>
+              {users.map((u) => (
+                <div key={u.id} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12, padding: 12, background: "#080a0f", borderRadius: 10, border: "1px solid #232b3b" }}>
+                  <div>
+                    <div style={{ fontWeight: 700 }}>{u.email}</div>
+                    <div style={{ fontSize: 12, color: "#94a3b8" }}>ID: {u.id} • Role: {u.role}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {scrapers.map((sc) => {
+                      const granted = accessRows.some((a) => a.user_id === u.id && a.scraper_id === sc.id);
+                      return (
+                        <button
+                          key={sc.id}
+                          onClick={() => toggleAccess(u.id, sc.id, granted)}
+                          style={{
+                            padding: "7px 12px",
+                            borderRadius: 8,
+                            border: "1px solid #323d52",
+                            background: granted ? "#10b981" : "#171d29",
+                            color: granted ? "#051b11" : "#cbd5e1",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {sc.id}: {granted ? "Granted" : "Revoked"}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section style={{ background: "#11151e", border: "1px solid #232b3b", borderRadius: 14, padding: 20 }}>
+            <h2 style={{ margin: "0 0 12px", fontSize: 16 }}>Instagram Graph API Cloud Accounts (Auto Token Refresh + Auto Music)</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
+              {igAccounts.map((acc) => (
+                <div key={acc.account_key} style={{ background: "#080a0f", border: "1px solid #232b3b", borderRadius: 12, padding: 16, display: "grid", gap: 10 }}>
+                  <div style={{ fontWeight: 800 }}>{acc.display_name} ({acc.language.toUpperCase()})</div>
+                  <input
+                    placeholder="IG Business User ID"
+                    value={tokenInputs[acc.account_key]?.uid || ""}
+                    onChange={(e) =>
+                      setTokenInputs((prev) => ({
+                        ...prev,
+                        [acc.account_key]: { ...prev[acc.account_key], uid: e.target.value },
+                      }))
+                    }
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#fff" }}
+                  />
+                  <input
+                    type="password"
+                    placeholder="Paste Long-Lived Meta Access Token (leave blank to keep existing)"
+                    value={tokenInputs[acc.account_key]?.token || ""}
+                    onChange={(e) =>
+                      setTokenInputs((prev) => ({
+                        ...prev,
+                        [acc.account_key]: { ...prev[acc.account_key], token: e.target.value },
+                      }))
+                    }
+                    style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#fff" }}
+                  />
+                  <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                    Token expires: {acc.token_expires_at ? new Date(acc.token_expires_at).toLocaleDateString() : "Not set"} • Music: {acc.music_mode}
+                  </div>
+                  <button
+                    onClick={() => saveIgAccount(acc)}
+                    style={{ padding: "9px 14px", borderRadius: 8, border: "none", background: "#e11d48", color: "#fff", fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Save Connection
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section style={{ background: "#11151e", border: "1px solid #232b3b", borderRadius: 14, padding: 20 }}>
+            <h2 style={{ margin: "0 0 10px", fontSize: 16 }}>Recent Cloud Pipeline Runs</h2>
+            <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+              {runs.map((r) => (
+                <div key={r.id} style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", background: "#080a0f", borderRadius: 8 }}>
+                  <span>{new Date(r.started_at).toLocaleString()}</span>
+                  <span>Processed: {r.processed_count} • Errors: {r.error_count}</span>
+                  <span style={{ color: r.status === "success" ? "#10b981" : "#f59e0b", fontWeight: 700 }}>{r.status}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
