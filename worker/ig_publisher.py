@@ -148,6 +148,58 @@ def publish_image_post(ig_user_id: str, access_token: str, image_url: str, capti
     return str(p_resp.json()["id"])
 
 
+def publish_carousel_post(
+    ig_user_id: str,
+    access_token: str,
+    image_urls: list[str],
+    caption: str,
+) -> str:
+    """Publish a multi-slide 9:16 Carousel post via Instagram Graph API."""
+    if len(image_urls) < 2:
+        raise ValueError("Instagram Carousel requires at least 2 images")
+
+    child_ids: list[str] = []
+    for idx, img_url in enumerate(image_urls[:10]):
+        c_resp = requests.post(
+            f"{GRAPH_BASE}/{ig_user_id}/media",
+            data={
+                "image_url": img_url,
+                "is_carousel_item": "true",
+                "access_token": access_token,
+            },
+            timeout=25,
+        )
+        if c_resp.status_code != 200:
+            raise RuntimeError(f"IG carousel item {idx + 1} failed: {c_resp.text[:300]}")
+        cid = str(c_resp.json()["id"])
+        _wait_for_container(cid, access_token, max_wait_sec=60)
+        child_ids.append(cid)
+
+    parent_resp = requests.post(
+        f"{GRAPH_BASE}/{ig_user_id}/media",
+        data={
+            "media_type": "CAROUSEL",
+            "children": ",".join(child_ids),
+            "caption": caption[:2200],
+            "access_token": access_token,
+        },
+        timeout=25,
+    )
+    if parent_resp.status_code != 200:
+        raise RuntimeError(f"IG carousel container failed: {parent_resp.text[:350]}")
+    parent_id = str(parent_resp.json()["id"])
+    _wait_for_container(parent_id, access_token, max_wait_sec=90)
+
+    p_resp = requests.post(
+        f"{GRAPH_BASE}/{ig_user_id}/media_publish",
+        data={"creation_id": parent_id, "access_token": access_token},
+        timeout=25,
+    )
+    if p_resp.status_code != 200:
+        raise RuntimeError(f"IG carousel publish failed: {p_resp.text[:350]}")
+    return str(p_resp.json()["id"])
+
+
 def publish_reel(
     ig_user_id: str,
     access_token: str,

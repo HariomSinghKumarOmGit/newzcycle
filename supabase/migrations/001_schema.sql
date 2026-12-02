@@ -133,15 +133,18 @@ returns boolean language sql stable security definer as $$
   );
 $$;
 
--- RLS Policies
+-- RLS Policies (idempotent: safe to re-run)
+drop policy if exists "Users view own profile or admin views all" on public.profiles;
 create policy "Users view own profile or admin views all"
   on public.profiles for select
   using (id = auth.uid() or public.is_admin());
 
+drop policy if exists "Admins manage profiles" on public.profiles;
 create policy "Admins manage profiles"
   on public.profiles for all
   using (public.is_admin());
 
+drop policy if exists "Users see permitted scrapers" on public.scrapers;
 create policy "Users see permitted scrapers"
   on public.scrapers for select
   using (
@@ -151,10 +154,12 @@ create policy "Users see permitted scrapers"
     )
   );
 
+drop policy if exists "Admins manage scraper_access" on public.scraper_access;
 create policy "Admins manage scraper_access"
   on public.scraper_access for all
   using (public.is_admin());
 
+drop policy if exists "Users read stories for permitted languages" on public.stories;
 create policy "Users read stories for permitted languages"
   on public.stories for select
   using (
@@ -165,6 +170,7 @@ create policy "Users read stories for permitted languages"
     )
   );
 
+drop policy if exists "Users read generated posts for permitted languages" on public.generated_posts;
 create policy "Users read generated posts for permitted languages"
   on public.generated_posts for select
   using (
@@ -175,9 +181,11 @@ create policy "Users read generated posts for permitted languages"
     )
   );
 
+drop policy if exists "Admins manage ig_accounts and runs" on public.ig_accounts;
 create policy "Admins manage ig_accounts and runs"
   on public.ig_accounts for all using (public.is_admin());
 
+drop policy if exists "Authenticated users view pipeline runs" on public.pipeline_runs;
 create policy "Authenticated users view pipeline runs"
   on public.pipeline_runs for select using (auth.uid() is not null);
 

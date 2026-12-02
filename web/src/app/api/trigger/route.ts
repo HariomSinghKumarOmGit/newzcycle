@@ -12,6 +12,13 @@ export async function POST(req: NextRequest) {
   const lang = (body.lang as string) || "all";
   const count = Math.max(1, Math.min(8, Number(body.count ?? 2)));
   const publish = Boolean(body.publish ?? true);
+  const template = (body.template as string) || "auto";
+  const carousel =
+    Boolean(body.carousel) ||
+    template === "style1_carousel" ||
+    template === "style2_carousel" ||
+    template === "magazine_carousel" ||
+    template === "classic_carousel";
   const languages = lang === "all" ? ["en", "hi"] : [lang];
 
   // Verify admin or explicit per-scraper access
@@ -46,7 +53,7 @@ export async function POST(req: NextRequest) {
         "Content-Type": "application/json",
         ...(workerSecret ? { "X-Worker-Secret": workerSecret } : {}),
       },
-      body: JSON.stringify({ languages, count, publish }),
+      body: JSON.stringify({ languages, count, publish, template, carousel }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -69,7 +76,7 @@ export async function POST(req: NextRequest) {
         },
         body: JSON.stringify({
           ref: "main",
-          inputs: { lang, count: String(count), publish: String(publish) },
+          inputs: { lang, count: String(count), publish: String(publish), template },
         }),
       }
     );

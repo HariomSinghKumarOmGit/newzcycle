@@ -125,7 +125,7 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
     lang_name = "Hindi (Devanagari script only, natural punchy newsroom Hindi)" if language == "hi" else "English (crisp editorial Indian/Global news English)"
     return (
         f"You are the Lead Visual Editor & Viral News Copywriter for '{brand_name}'.\n"
-        f"Convert this news story into an ultra-high-engagement Instagram visual post + Reel copy in {lang_name}.\n\n"
+        f"Convert this news story into an ultra-high-engagement Instagram 9:16 post, Carousel & Reel copy in {lang_name}.\n\n"
         f"Title: {story.get('title', '')}\n"
         f"Summary: {story.get('summary', '')}\n"
         f"Sources: {', '.join(story.get('sources', [])[:4])}\n"
@@ -134,9 +134,13 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
         "{\n"
         '  "pillar": "politics" | "finance" | "global" | "breaking" | "viral",\n'
         '  "kicker": "2-3 word uppercase/punchy badge in target language",\n'
-        '  "headline_top": "3-5 impactful words (white top lines)",\n'
-        '  "headline_highlight": "2-4 punchy payoff words (highlighted accent color)",\n'
-        '  "subheadline": "1 crisp context sentence under 14 words in target language",\n'
+        '  "headline_top": "3-5 impactful words (top title lines)",\n'
+        '  "headline_highlight": "2-4 punchy payoff words (highlighted accent)",\n'
+        '  "subheadline": "1 crisp context sentence under 16 words in target language",\n'
+        '  "bullets": ["3 to 4 crisp bullet takeaways under 12 words each in target language for carousel slides"],\n'
+        '  "quote_text": "1 sharp verbatim or editorialized statement under 28 words for Tweet card",\n'
+        '  "quote_author": "Key speaker or source name",\n'
+        '  "quote_handle": "@handle • short role in target language",\n'
         '  "debate_cta": "Short sharp comment question under 10 words in target language",\n'
         '  "caption": "2-3 sentence engaging Instagram caption in target language + 5 relevant hashtags",\n'
         '  "character_prompt": "Detailed 1-sentence English image prompt for a stylized editorial dark-studio foreground character or symbolic illustration matching this story (dramatic rim lighting, solid pitch black background #07090e, magazine illustration style, no text)"\n'
@@ -198,6 +202,41 @@ def _clean_headline_for_split(raw_title: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+SHAYARI_BANK_HI = [
+    ("शायरी • मिर्ज़ा ग़ालिब", "“हज़ारों ख़्वाहिशें ऐसी कि हर ख़्वाहिश पे दम निकले, बहुत निकले मेरे अरमान लेकिन फिर भी कम निकले।” — दीवान-ए-ग़ालिब"),
+    ("शायरी • गुलज़ार", "“थोड़ा है थोड़े की ज़रूरत है, ज़िंदगी फिर भी यहाँ ख़ूबसूरत है।” — गुलज़ार"),
+    ("शायरी • अल्लामा इक़बाल", "“ख़ुदी को कर बुलंद इतना कि हर तक़दीर से पहले, ख़ुदा बंदे से ख़ुद पूछे बता तेरी रज़ा क्या है।” — अल्लामा इक़बाल"),
+    ("शायरी • राहत इंदौरी", "“बुलाती है मगर जाने का नहीं, ये दुनिया है इधर जाने का नहीं।” — राहत इंदौरी"),
+    ("शायरी • फ़ैज़ अहमद फ़ैज़", "“दिल ना-उम्मीद तो नहीं नाकाम ही तो है, लम्बी है ग़म की शाम मगर शाम ही तो है।” — फ़ैज़ अहमद फ़ैज़"),
+]
+
+SHAYARI_BANK_EN = [
+    ("SHAYARI • MIRZA GHALIB", "“Thousands of desires, each worth dying for; many were fulfilled, yet so many still remain.” — Diwan-e-Ghalib"),
+    ("SHAYARI • GULZAR", "“Little we have, and little more we seek; yet life, in its quiet grace, remains deeply beautiful.” — Gulzar"),
+    ("SHAYARI • ALLAMA IQBAL", "“Elevate yourself so high that before every decree, destiny itself asks what your wish may be.” — Allama Iqbal"),
+    ("SHAYARI • RAHAT INDORI", "“The storm may call out loud, yet stand your ground; let courage speak louder than every passing crowd.” — Rahat Indori"),
+    ("SHAYARI • FAIZ AHMAD FAIZ", "“The heart is not hopeless, only waiting to rise; long is the evening of trials, yet dawn always arrives.” — Faiz Ahmad Faiz"),
+]
+
+
+def _trim_words(text: str, max_chars: int) -> str:
+    s = re.sub(r"\s+", " ", text or "").strip()
+    if len(s) <= max_chars:
+        return s
+    cut = s[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+    return (cut or s[:max_chars]).rstrip(" ,;:") + "..."
+
+
+def _extract_sentences(text: str) -> list[str]:
+    cleaned = re.sub(
+        r"\s+(?:BBC|AajTak|Aaj Tak|NDTV|India Today|Navbharat Live|Live Hindustan|Times of India|The Hindu|The Times of India|Indian Express|Jagran|Prabhat Khabar)\b.*$",
+        "",
+        text,
+    ).strip()
+    parts = [s.strip() for s in re.split(r"(?<=[.।?!])\s+", cleaned) if len(s.strip()) > 12]
+    return parts
+
+
 def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str) -> dict[str, Any]:
     pillar = detect_pillar(story)
     theme = PILLAR_THEMES[pillar]
@@ -220,12 +259,12 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
             hi_raw = " ".join(capped[split_idx:])
 
     summary = str(story.get("summary") or "").strip()
-    if summary:
-        # Strip Google News aggregator trailing outlet names (e.g. "... BBC Delimitation...")
-        cleaned_sum = re.sub(r"\s+(?:BBC|AajTak|Aaj Tak|NDTV|India Today|Navbharat Live|Live Hindustan|Times of India)\b.*$", "", summary).strip()
-        first_sent = re.split(r"(?<=[.।?!])\s+", cleaned_sum)[0]
-        sub_words = first_sent.split()[:14]
-        subheadline = " ".join(sub_words) + ("..." if len(first_sent.split()) > 14 else "")
+    sentences = _extract_sentences(summary) if summary else []
+    cleaned_sum = " ".join(sentences) if sentences else summary
+    if sentences:
+        first_sent = sentences[0]
+        sub_words = first_sent.split()[:15]
+        subheadline = " ".join(sub_words) + ("..." if len(first_sent.split()) > 15 else "")
     else:
         subheadline = ""
     if not subheadline or subheadline.lower() == clean.lower()[: len(subheadline)]:
@@ -235,16 +274,75 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
             else f"Verified multi-outlet report • {', '.join(story.get('sources', ['Top Outlets'])[:2])}"
         )
 
+    # Avoid repeating the exact same opening sentence in broadsheet subheadline + body
+    if len(sentences) >= 2:
+        body_summary = _trim_words(" ".join(sentences[1:]), 235)
+    elif sentences:
+        body_summary = _trim_words(sentences[0], 235)
+    else:
+        body_summary = subheadline
+
+    bullets = sentences[:4]
+    while len(bullets) < 3:
+        if language == "hi":
+            defaults = [
+                clean,
+                f"मुख्य स्रोत: {story.get('primary_source', 'न्यूज़ डेस्क')}",
+                "आगे के घटनाक्रम और विशेषज्ञ विश्लेषण पर नज़र।",
+            ]
+        else:
+            defaults = [
+                clean,
+                f"Reported across {', '.join(story.get('sources', ['Leading Outlets'])[:2])}",
+                "Key policy and public impact developments expected next.",
+            ]
+        bullets.append(defaults[len(bullets) % len(defaults)])
+
+    quote_match = re.search(r"[‘'“\"]([^’'”\"]{16,160})[’'”\"]", f"{clean}. {cleaned_sum}")
+    quote_text = quote_match.group(1).strip() if quote_match else (subheadline or clean)
+    quote_author = str(story.get("primary_source") or "ZENNEWS DESK").upper()
+    quote_handle = f"{brand_handle}  •  {story.get('age_label') or ('ताज़ा अपडेट' if language == 'hi' else 'Verified Report')}"
+
     if language == "hi":
         kicker = theme["kicker_hi"]
-        debate_cta = "आप किस पक्ष से सहमत हैं? कमेंट में लिखें!"
-        tags = "#HindiNews #BreakingNews #IndiaNews #UPNews #DelhiNews"
-        caption = f"{clean}\n\n{subheadline}\n\n{debate_cta}\n\nफॉलो करें {brand_handle} रोज़ाना तेज़ और बेबाक खबरों के लिए।\n{tags}"
+        pillar_ctas = {
+            "politics": "इस सियासी कदम पर आपकी क्या राय है? कमेंट में बताएं!",
+            "finance": "क्या इसका सीधा असर आपकी जेब पर पड़ेगा? कमेंट करें!",
+            "global": "भारत और दुनिया के लिए यह कितना बड़ा मोड़ है?",
+            "breaking": "इस बड़ी खबर पर आपकी पहली प्रतिक्रिया क्या है?",
+            "viral": "क्या आप इस बात से सहमत हैं? अपनी राय लिखें!",
+        }
+        pillar_tags = {
+            "politics": "#HindiNews #IndianPolitics #BreakingNews #UPNews #DelhiNews",
+            "finance": "#BusinessNews #PersonalFinance #IndiaEconomy #HindiNews #MoneyUpdate",
+            "global": "#WorldNews #Geopolitics #GlobalUpdate #HindiNews #IndiaGlobal",
+            "breaking": "#BreakingNews #HindiNews #LatestNews #IndiaNews #TopStory",
+            "viral": "#TrendingIndia #ViralNews #HindiNews #DailyUpdate #India",
+        }
+        debate_cta = pillar_ctas.get(pillar, pillar_ctas["viral"])
+        tags = pillar_tags.get(pillar, pillar_tags["viral"])
+        cap_summary = cleaned_sum[:220].rstrip(" ,;:") + ("." if cleaned_sum and not cleaned_sum[:220].endswith((".", "।")) else "") if summary else subheadline
+        caption = f"{clean}\n\n{cap_summary}\n\n💬 {debate_cta}\n\n📲 रोज़ाना तेज़ और बेबाक खबरों के लिए फॉलो करें {brand_handle}\n\n{tags}"
     else:
         kicker = theme["kicker_en"]
-        debate_cta = "Fair move or political drama? Drop your take!"
-        tags = "#IndiaNews #BreakingNews #IndianPolitics #DailyNews #TheUnfilteredDesk"
-        caption = f"{clean}\n\n{subheadline}\n\n{debate_cta}\n\nFollow {brand_handle} for daily unfiltered updates.\n{tags}"
+        pillar_ctas = {
+            "politics": "Fair move or political drama? Drop your take!",
+            "finance": "Smart reform or hidden cost? Share your view!",
+            "global": "Major shift or temporary noise? Weigh in below!",
+            "breaking": "What's your immediate reaction to this update?",
+            "viral": "Do you agree with this? Let's hear it below!",
+        }
+        pillar_tags = {
+            "politics": "#IndianPolitics #IndiaNews #BreakingNews #CurrentAffairs #ZenNews",
+            "finance": "#IndiaFinance #MarketWatch #EconomyNews #PersonalFinance #ZenNews",
+            "global": "#WorldNews #Geopolitics #GlobalAffairs #IndiaGlobal #ZenNews",
+            "breaking": "#BreakingNews #IndiaNews #LatestUpdates #TopStory #ZenNews",
+            "viral": "#TrendingIndia #IndiaNews #DailyBrief #ViralUpdate #ZenNews",
+        }
+        debate_cta = pillar_ctas.get(pillar, pillar_ctas["viral"])
+        tags = pillar_tags.get(pillar, pillar_tags["viral"])
+        cap_summary = cleaned_sum[:220].rstrip(" ,;:") + ("." if cleaned_sum and not cleaned_sum[:220].endswith(".") else "") if summary else subheadline
+        caption = f"{clean}\n\n{cap_summary}\n\n💬 {debate_cta}\n\n📲 Follow {brand_handle} for daily unfiltered news.\n\n{tags}"
 
     char_subjects = {
         "politics": "dramatic editorial illustration of an intense Indian political commentator silhouette at a glowing studio podium with crimson rim lighting",
@@ -264,11 +362,78 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
         "headline_top": top_raw.strip(),
         "headline_highlight": hi_raw.strip(),
         "subheadline": subheadline,
+        "body_summary": body_summary,
+        "bullets": bullets[:4],
+        "quote_text": quote_text,
+        "quote_author": quote_author,
+        "quote_handle": quote_handle,
         "debate_cta": debate_cta,
         "caption": caption,
         "character_prompt": char_prompt,
         "ai_provider": "editorial-fallback",
     }
+
+
+def enrich_brief_for_edition(
+    brief: dict[str, Any],
+    story: dict[str, Any],
+    stories_pool: list[dict[str, Any]],
+    language: str,
+    cycle_index: int = 0,
+) -> dict[str, Any]:
+    """Attach companion story, 1-line international brief, and famous Indian Shayari."""
+    out = dict(brief)
+    cur_id = str(story.get("story_id") or "")
+    others = [s for s in stories_pool if str(s.get("story_id") or "") != cur_id]
+
+    if others:
+        companion = others[cycle_index % len(others)]
+        comp_title = _clean_headline_for_split(str(companion.get("title") or ""))
+        comp_sents = _extract_sentences(str(companion.get("summary") or ""))
+        out.setdefault("second_headline", _trim_words(comp_title, 78))
+        out.setdefault(
+            "second_subheadline",
+            f"{companion.get('primary_source', 'Desk')} • {companion.get('age_label', 'Today')}",
+        )
+        out.setdefault(
+            "second_body_1",
+            _trim_words(comp_sents[0] if comp_sents else comp_title, 145),
+        )
+        out.setdefault(
+            "second_body_2",
+            _trim_words(
+                comp_sents[1]
+                if len(comp_sents) > 1
+                else f"Multi-outlet coverage from {', '.join(companion.get('sources', ['Top Outlets'])[:2])}.",
+                145,
+            ),
+        )
+        out.setdefault("second_image_url", str(companion.get("image_url") or ""))
+    else:
+        out.setdefault("second_headline", out.get("headline_highlight") or out.get("headline_top"))
+        out.setdefault("second_subheadline", out.get("kicker"))
+        out.setdefault("second_body_1", out.get("subheadline"))
+        out.setdefault("second_body_2", out.get("debate_cta"))
+        out.setdefault("second_image_url", str(story.get("image_url") or ""))
+
+    # Pick a global story from the pool for the 1-line International slot
+    global_story = next(
+        (s for s in others if detect_pillar(s) == "global" or "world" in str(s.get("primary_source", "")).lower()),
+        None,
+    )
+    if global_story:
+        intl_line = _trim_words(_clean_headline_for_split(str(global_story.get("title") or "")), 98)
+    elif language == "hi":
+        intl_line = "वैश्विक व्यापार और कूटनीतिक मोर्चे पर आज अहम अंतरराष्ट्रीय बैठकें जारी।"
+    else:
+        intl_line = "Global trade & diplomatic talks headline key international developments today."
+    out.setdefault("intl_one_liner", intl_line)
+
+    bank = SHAYARI_BANK_HI if language == "hi" else SHAYARI_BANK_EN
+    sh_label, sh_text = bank[cycle_index % len(bank)]
+    out.setdefault("shayari_label", sh_label)
+    out.setdefault("shayari_text", sh_text)
+    return out
 
 
 def generate_post_brief(story: dict[str, Any], language: str, settings: Settings) -> dict[str, Any]:

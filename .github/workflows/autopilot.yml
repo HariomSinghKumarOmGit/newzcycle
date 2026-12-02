@@ -2,8 +2,10 @@ name: IGnews Unattended Cloud Autopilot
 
 on:
   schedule:
-    # Runs automatically every 6 hours (00:30, 06:30, 12:30, 18:30 UTC) — 100% free forever
+    # Regular posts + Reels every 6 hours (00:30, 06:30, 12:30, 18:30 UTC = 06:00, 12:00, 18:00, 00:00 IST)
     - cron: "30 */6 * * *"
+    # 2nd Tuesday of the month Carousel check (05:00 UTC = 10:30 AM IST every Tuesday; job runs only on days 8-14)
+    - cron: "0 5 * * 2"
   workflow_dispatch:
     inputs:
       lang:
@@ -18,9 +20,14 @@ on:
         description: "Publish to Instagram Graph API (true/false)"
         required: false
         default: "true"
+      template:
+        description: "Template (auto | morning_zennews | regular_news | tweet_news | style1_carousel | style2_carousel)"
+        required: false
+        default: "auto"
 
 jobs:
   run-pipeline:
+    if: github.event.schedule != '0 5 * * 2'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,7 +44,7 @@ jobs:
       - name: Install system ffmpeg + Devanagari fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-indic fonts-noto-core
+          sudo apt-get install -y ffmpeg fonts-indic fonts-noto-core fonts-noto-extra
 
       - name: Install Python dependencies & Chromium
         run: |
@@ -47,9 +54,9 @@ jobs:
       - name: Run Cycled News -> Post -> Music Reel -> IG Pipeline
         working-directory: worker
         env:
-          BRAND_NAME: ${{ vars.BRAND_NAME || 'THE UNFILTERED DESK' }}
-          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@TheUnfilteredDesk' }}
-          BRAND_MARK: ${{ vars.BRAND_MARK || 'UD' }}
+          BRAND_NAME: ${{ vars.BRAND_NAME || 'ZENNEWS' }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@zennews.daily' }}
+          BRAND_MARK: ${{ vars.BRAND_MARK || 'ZN' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.8-flash' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -66,8 +73,77 @@ jobs:
           IG_HI_ACCESS_TOKEN: ${{ secrets.IG_HI_ACCESS_TOKEN }}
           PUBLISH_MODE: ${{ vars.PUBLISH_MODE || 'reel_and_post' }}
         run: |
-          FLAGS="--lang ${{ github.event.inputs.lang || 'all' }} --count ${{ github.event.inputs.count || '2' }}"
+          TPL="${{ github.event.inputs.template || 'auto' }}"
+          FLAGS="--lang ${{ github.event.inputs.lang || 'all' }} --count ${{ github.event.inputs.count || '2' }} --template $TPL"
           if [ "${{ github.event.inputs.publish || 'true' }}" = "false" ]; then
             FLAGS="$FLAGS --no-publish"
           fi
           python pipeline.py $FLAGS
+
+  run-second-tuesday-carousel:
+    if: github.event.schedule == '0 5 * * 2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check if today is the 2nd Tuesday of the month (IST day 8-14)
+        id: check_day
+        run: |
+          IST_DAY=$(TZ=Asia/Kolkata date +%-d)
+          IST_MONTH=$(TZ=Asia/Kolkata date +%-m)
+          echo "ist_day=$IST_DAY"
+          if [ "$IST_DAY" -ge 8 ] && [ "$IST_DAY" -le 14 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            if [ $((IST_MONTH % 2)) -eq 1 ]; then
+              echo "style=style1_carousel" >> "$GITHUB_OUTPUT"
+            else
+              echo "style=style2_carousel" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.check_day.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        if: steps.check_day.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install system ffmpeg + Devanagari fonts
+        if: steps.check_day.outputs.run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-indic fonts-noto-core fonts-noto-extra
+
+      - name: Install Python dependencies & Chromium
+        if: steps.check_day.outputs.run == 'true'
+        run: |
+          pip install -r worker/requirements.txt
+          playwright install chromium --with-deps
+
+      - name: Generate & Publish 2nd-Tuesday 6-Slide Magazine Carousel
+        if: steps.check_day.outputs.run == 'true'
+        working-directory: worker
+        env:
+          BRAND_NAME: ${{ vars.BRAND_NAME || 'ZENNEWS' }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@zennews.daily' }}
+          BRAND_MARK: ${{ vars.BRAND_MARK || 'ZN' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.8-flash' }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          IG_EN_USER_ID: ${{ secrets.IG_EN_USER_ID }}
+          IG_EN_ACCESS_TOKEN: ${{ secrets.IG_EN_ACCESS_TOKEN }}
+          IG_HI_USER_ID: ${{ secrets.IG_HI_USER_ID }}
+          IG_HI_ACCESS_TOKEN: ${{ secrets.IG_HI_ACCESS_TOKEN }}
+          PUBLISH_MODE: post
+        run: |
+          python pipeline.py --lang all --count 1 --template "${{ steps.check_day.outputs.style }}"

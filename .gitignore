@@ -32,3 +32,4 @@ canva_images_hi/
 reels_queue_en/
 reels_queue_hi/
 worker/music/generated/
+*.tsbuildinfo

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { getBrowserSupabase } from "@/lib/supabase";
 import {
   CheckCircle2,
@@ -82,6 +83,7 @@ export default function DashboardPage() {
 
   const [tab, setTab] = useState<"posts" | "stories" | "admin">("posts");
   const [langFilter, setLangFilter] = useState<"all" | "en" | "hi">("all");
+  const [triggerTemplate, setTriggerTemplate] = useState<string>("auto");
   const [stories, setStories] = useState<Story[]>([]);
   const [posts, setPosts] = useState<GeneratedPost[]>([]);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
@@ -175,7 +177,7 @@ export default function DashboardPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${sessionToken}`,
         },
-        body: JSON.stringify({ lang: langFilter, count: 2, publish }),
+        body: JSON.stringify({ lang: langFilter, count: 2, publish, template: triggerTemplate }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Trigger failed");
@@ -290,6 +292,23 @@ export default function DashboardPage() {
           >
             {authMode === "signin" ? "Need an account? Sign up" : "Already have an account? Sign in"}
           </button>
+          <Link
+            href="/studio"
+            style={{
+              marginTop: 6,
+              padding: "10px 14px",
+              borderRadius: 8,
+              border: "1px solid #323d52",
+              background: "#171d29",
+              color: "#facc15",
+              fontWeight: 700,
+              fontSize: 13,
+              textAlign: "center",
+              textDecoration: "none",
+            }}
+          >
+            Open Local 9:16 Studio (No Sign-In Needed) →
+          </Link>
         </form>
       </main>
     );
@@ -333,6 +352,27 @@ export default function DashboardPage() {
             </button>
           ))}
 
+          <select
+            value={triggerTemplate}
+            onChange={(e) => setTriggerTemplate(e.target.value)}
+            style={{
+              padding: "8px 10px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: "#11151e",
+              color: "#fff",
+              fontWeight: 700,
+              fontSize: 12.5,
+            }}
+          >
+            <option value="auto">Auto (Morning/Regular/Tweet)</option>
+            <option value="morning_zennews">Morning Broadsheet</option>
+            <option value="regular_news">Regular News</option>
+            <option value="tweet_news">Tweet Card</option>
+            <option value="style1_carousel">Style 1 Carousel (6-Page)</option>
+            <option value="style2_carousel">Style 2 Carousel (6-Page)</option>
+          </select>
+
           <button
             disabled={busy}
             onClick={() => triggerPipeline(true)}
@@ -352,6 +392,25 @@ export default function DashboardPage() {
           >
             <Play size={15} /> {busy ? "Running..." : "Run Cloud Cycle + Publish"}
           </button>
+
+          <Link
+            href="/studio"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "9px 14px",
+              borderRadius: 8,
+              border: "1px solid #323d52",
+              background: "#171d29",
+              color: "#facc15",
+              fontWeight: 700,
+              fontSize: 13,
+              textDecoration: "none",
+            }}
+          >
+            <Sparkles size={15} /> Local 9:16 Studio
+          </Link>
 
           <button
             onClick={() => loadData(sessionToken, profile.id)}

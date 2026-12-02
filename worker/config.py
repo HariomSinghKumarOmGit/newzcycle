@@ -40,9 +40,9 @@ DEFAULT_HI_FEEDS = [
 
 @dataclass
 class Settings:
-    brand_name: str = os.getenv("BRAND_NAME", "THE UNFILTERED DESK")
-    brand_handle: str = os.getenv("BRAND_HANDLE", "@TheUnfilteredDesk")
-    brand_mark: str = os.getenv("BRAND_MARK", "UD")
+    brand_name: str = os.getenv("BRAND_NAME", "ZENNEWS")
+    brand_handle: str = os.getenv("BRAND_HANDLE", "@zennews.daily")
+    brand_mark: str = os.getenv("BRAND_MARK", "ZN")
 
     # Free-tier Text AI keys (in priority order)
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
