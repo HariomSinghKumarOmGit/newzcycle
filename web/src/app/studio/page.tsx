@@ -1,8 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Film, Image as ImageIcon, Layers, Play, RefreshCw, Sparkles } from "lucide-react";
+import { Activity, ArrowLeft, Film, Image as ImageIcon, Layers, Play, RefreshCw, Sparkles } from "lucide-react";
+
+type WorkerHealth = {
+  ok: boolean;
+  brand_name?: string;
+  supabase_configured?: boolean;
+  gemini_configured?: boolean;
+  groq_configured?: boolean;
+  busy?: boolean;
+};
 
 type MediaItem = {
   name: string;
@@ -38,22 +47,70 @@ export default function LocalStudioPage() {
   const [folderFilter, setFolderFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
+  const [autoSync, setAutoSync] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState("");
+  const [showStatus, setShowStatus] = useState(false);
+  const [workerHealth, setWorkerHealth] = useState<WorkerHealth | null>(null);
+  const [workerOnline, setWorkerOnline] = useState<boolean | null>(null);
+  const loadingRef = useRef(false);
 
   const loadOutputs = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     try {
       const res = await fetch("/api/local", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load local outputs");
-      setItems(data.items || []);
+      const nextItems: MediaItem[] = data.items || [];
+      setItems((prev) => {
+        if (
+          prev.length === nextItems.length &&
+          prev.every((p, idx) => p.rel_path === nextItems[idx].rel_path && p.mtime === nextItems[idx].mtime)
+        ) {
+          return prev;
+        }
+        return nextItems;
+      });
       if (data.brand_name) setBrandName(data.brand_name);
+      if (data.health) setWorkerHealth(data.health as WorkerHealth);
+      setWorkerOnline(true);
+      setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
+      setWorkerOnline(false);
       setStatusMsg(err instanceof Error ? err.message : "Could not reach local worker");
+    } finally {
+      loadingRef.current = false;
     }
   }, []);
 
   useEffect(() => {
     loadOutputs();
   }, [loadOutputs]);
+
+  // Auto-poll local worker outputs so new/updated renders appear live without page reload
+  useEffect(() => {
+    if (!autoSync) return;
+    const intervalMs = busy ? 2500 : 6000;
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadOutputs();
+      }
+    }, intervalMs);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        loadOutputs();
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+    };
+  }, [autoSync, busy, loadOutputs]);
 
   async function handleGenerate() {
     setBusy(true);
@@ -144,25 +201,125 @@ export default function LocalStudioPage() {
           </div>
         </div>
 
-        <button
-          onClick={loadOutputs}
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button
+            onClick={() => {
+              setShowStatus((s) => !s);
+              loadOutputs();
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "9px 12px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: showStatus ? "#1e293b" : "#11151e",
+              color: "#e2e8f0",
+              fontWeight: 700,
+              fontSize: 12.5,
+              cursor: "pointer",
+            }}
+          >
+            <Activity size={14} color={workerOnline === false ? "#ef4444" : busy || workerHealth?.busy ? "#facc15" : "#10b981"} />
+            Current Status
+          </button>
+
+          <button
+            onClick={() => setAutoSync((v) => !v)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "9px 12px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: autoSync ? "#0f291e" : "#11151e",
+              color: autoSync ? "#10b981" : "#94a3b8",
+              fontWeight: 700,
+              fontSize: 12.5,
+              cursor: "pointer",
+            }}
+            title={lastUpdated ? `Last updated at ${lastUpdated}` : "Toggle automatic live gallery updates"}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: autoSync ? "#10b981" : "#64748b",
+              }}
+            />
+            {autoSync ? (busy ? "Live (Syncing 2.5s)" : "Auto-Sync ON") : "Auto-Sync OFF"}
+          </button>
+
+          <button
+            onClick={loadOutputs}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "9px 14px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: "#11151e",
+              color: "#e2e8f0",
+              fontWeight: 700,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+            title={lastUpdated ? `Last updated at ${lastUpdated}` : "Refresh Gallery"}
+          >
+            <RefreshCw size={15} /> Refresh Gallery
+          </button>
+        </div>
+      </header>
+
+      {showStatus && (
+        <section
           style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "9px 14px",
-            borderRadius: 8,
-            border: "1px solid #232b3b",
+            marginTop: 14,
+            padding: 16,
+            borderRadius: 12,
             background: "#11151e",
-            color: "#e2e8f0",
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: "pointer",
+            border: "1px solid #2e374b",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            gap: 12,
           }}
         >
-          <RefreshCw size={15} /> Refresh Gallery
-        </button>
-      </header>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>LOCAL WORKER</div>
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: workerOnline === false ? "#ef4444" : "#10b981" }}>
+              {workerOnline === null ? "Checking..." : workerOnline ? "Online (Port 8000)" : "Unreachable"}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>CURRENT ACTION</div>
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: busy || workerHealth?.busy ? "#facc15" : "#e2e8f0" }}>
+              {busy || workerHealth?.busy ? "Generating Assets..." : "Idle / Ready"}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>OUTPUT GALLERY</div>
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: "#e2e8f0" }}>
+              {items.length} file(s) • {folders.length} folder(s)
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>AI & CLOUD CONFIG</div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginTop: 4, color: "#cbd5e1" }}>
+              Gemini: {workerHealth?.gemini_configured ? "OK" : "No"} • Groq: {workerHealth?.groq_configured ? "OK" : "No"}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>AUTO-SYNC</div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginTop: 4, color: "#cbd5e1" }}>
+              {autoSync ? "ON" : "OFF"} {lastUpdated ? `• ${lastUpdated}` : ""}
+            </div>
+          </div>
+        </section>
+      )}
 
       <section
         style={{

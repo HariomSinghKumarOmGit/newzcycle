@@ -341,6 +341,7 @@ def run_cycle(
             "details": {"errors": errors[:10]},
         }
     )
+    store.cleanup_old_data(retention_days=2)
     return summary
 
 

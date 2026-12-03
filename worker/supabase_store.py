@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -169,3 +169,58 @@ class SupabaseStore:
             )
         except Exception as exc:
             log.warning("Supabase log_pipeline_run failed: %s", exc)
+
+    def cleanup_old_data(self, retention_days: int = 2) -> dict[str, int]:
+        """Delete Supabase rows and public storage media older than `retention_days`."""
+        if not self.enabled:
+            return {}
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+        stats: dict[str, int] = {}
+
+        # Best-effort cleanup of any leftover media in ig-media bucket for expired posts
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/generated_posts",
+                headers=self._headers(),
+                params={
+                    "created_at": f"lt.{cutoff}",
+                    "select": "post_image_url,reel_video_url",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                prefix_marker = f"/storage/v1/object/public/{self.bucket}/"
+                keys: list[str] = []
+                for row in resp.json():
+                    for col in ("post_image_url", "reel_video_url"):
+                        val = str(row.get(col) or "")
+                        if prefix_marker in val:
+                            keys.append(val.split(prefix_marker, 1)[1])
+                if keys:
+                    self.delete_media(keys)
+                    stats["storage_objects"] = len(keys)
+        except Exception as exc:
+            log.warning("Supabase expired storage lookup failed: %s", exc)
+
+        targets = (
+            ("stories", "scraped_at"),
+            ("generated_posts", "created_at"),
+            ("pipeline_runs", "started_at"),
+        )
+        for table, col in targets:
+            try:
+                resp = requests.delete(
+                    f"{self.url}/rest/v1/{table}",
+                    headers=self._headers({"Prefer": "return=representation"}),
+                    params={col: f"lt.{cutoff}", "select": "id"},
+                    timeout=12,
+                )
+                if resp.status_code in (200, 204):
+                    deleted = len(resp.json()) if resp.text else 0
+                    stats[table] = deleted
+            except Exception as exc:
+                log.warning("Supabase cleanup failed for %s: %s", table, exc)
+
+        if any(stats.values()):
+            log.info("Supabase %d-day retention cleanup: %s", retention_days, stats)
+        return stats

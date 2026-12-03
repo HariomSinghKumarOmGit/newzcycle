@@ -5,9 +5,23 @@ const WORKER_BASE = (process.env.WORKER_URL || "http://127.0.0.1:8000").trim().r
 
 export async function GET() {
   try {
-    const res = await fetch(`${WORKER_BASE}/local/outputs`, { cache: "no-store" });
+    const [outputsRes, healthRes] = await Promise.allSettled([
+      fetch(`${WORKER_BASE}/local/outputs`, { cache: "no-store" }),
+      fetch(`${WORKER_BASE}/health`, { cache: "no-store" }),
+    ]);
+
+    if (outputsRes.status !== "fulfilled") {
+      throw outputsRes.reason;
+    }
+
+    const res = outputsRes.value;
     const data = await res.json();
-    return NextResponse.json(data, { status: res.status });
+    let health: Record<string, unknown> | null = null;
+    if (healthRes.status === "fulfilled" && healthRes.value.ok) {
+      health = await healthRes.value.json().catch(() => null);
+    }
+
+    return NextResponse.json({ ...data, health }, { status: res.status });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : "Local worker unreachable on port 8000" },

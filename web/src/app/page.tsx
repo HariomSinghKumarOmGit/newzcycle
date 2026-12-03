@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { getBrowserSupabase } from "@/lib/supabase";
 import {
+  Activity,
   CheckCircle2,
   Flame,
   Image as ImageIcon,
@@ -95,41 +96,58 @@ export default function DashboardPage() {
 
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState("");
+  const [autoSync, setAutoSync] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
+  const [recentTriggerUntil, setRecentTriggerUntil] = useState<number>(0);
+  const [showStatus, setShowStatus] = useState(false);
+  const fetchingRef = useRef(false);
 
   const loadData = useCallback(
     async (token: string, userId: string) => {
-      if (!supabase) return;
-      const [{ data: prof }, { data: st }, { data: gp }, { data: pr }] = await Promise.all([
-        supabase.from("profiles").select("*").eq("id", userId).single(),
-        supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
-        supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
-        supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
-      ]);
-
-      if (prof) setProfile(prof as Profile);
-      setStories((st as Story[]) || []);
-      setPosts((gp as GeneratedPost[]) || []);
-      setRuns((pr as PipelineRun[]) || []);
-
-      if (prof?.role === "admin") {
-        const [accRes, igRes] = await Promise.all([
-          fetch("/api/admin/access", { headers: { Authorization: `Bearer ${token}` } }),
-          fetch("/api/admin/ig", { headers: { Authorization: `Bearer ${token}` } }),
+      if (!supabase || fetchingRef.current) return;
+      fetchingRef.current = true;
+      try {
+        const [{ data: prof }, { data: st }, { data: gp }, { data: pr }] = await Promise.all([
+          supabase.from("profiles").select("*").eq("id", userId).single(),
+          supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
+          supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
+          supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
         ]);
-        if (accRes.ok) {
-          const accJson = await accRes.json();
-          setUsers(accJson.users || []);
-          setScrapers(accJson.scrapers || []);
-          setAccessRows(accJson.access || []);
+
+        if (prof) setProfile(prof as Profile);
+        setStories((st as Story[]) || []);
+        setPosts((gp as GeneratedPost[]) || []);
+        setRuns((pr as PipelineRun[]) || []);
+        setLastSyncedAt(new Date().toLocaleTimeString());
+
+        if (prof?.role === "admin") {
+          const [accRes, igRes] = await Promise.all([
+            fetch("/api/admin/access", { headers: { Authorization: `Bearer ${token}` } }),
+            fetch("/api/admin/ig", { headers: { Authorization: `Bearer ${token}` } }),
+          ]);
+          if (accRes.ok) {
+            const accJson = await accRes.json();
+            setUsers(accJson.users || []);
+            setScrapers(accJson.scrapers || []);
+            setAccessRows(accJson.access || []);
+          }
+          if (igRes.ok) {
+            const igJson = await igRes.json();
+            const list: IgAccount[] = igJson.accounts || [];
+            setIgAccounts(list);
+            setTokenInputs((prev) => {
+              const next = { ...prev };
+              for (const a of list) {
+                if (!next[a.account_key]) {
+                  next[a.account_key] = { uid: a.ig_user_id || "", token: "" };
+                }
+              }
+              return next;
+            });
+          }
         }
-        if (igRes.ok) {
-          const igJson = await igRes.json();
-          const list: IgAccount[] = igJson.accounts || [];
-          setIgAccounts(list);
-          const init: Record<string, { uid: string; token: string }> = {};
-          for (const a of list) init[a.account_key] = { uid: a.ig_user_id || "", token: "" };
-          setTokenInputs(init);
-        }
+      } finally {
+        fetchingRef.current = false;
       }
     },
     [supabase]
@@ -144,6 +162,52 @@ export default function DashboardPage() {
       }
     });
   }, [supabase, loadData]);
+
+  // Real-time Supabase subscriptions + smart polling fallback so actions auto-update without reloading
+  const hasRunningPipeline = runs.some((r) => r.status === "running");
+  useEffect(() => {
+    if (!supabase || !sessionToken || !profile?.id || !autoSync) return;
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        loadData(sessionToken, profile.id);
+      }, 350);
+    };
+
+    const channel = supabase
+      .channel("dashboard-live-updates")
+      .on("postgres_changes", { event: "*", schema: "public", table: "stories" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "generated_posts" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "pipeline_runs" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "ig_accounts" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "scraper_access" }, scheduleRefresh)
+      .subscribe();
+
+    const intervalMs = hasRunningPipeline || Date.now() < recentTriggerUntil ? 4000 : 15000;
+    const pollTimer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadData(sessionToken, profile.id);
+      }
+    }, intervalMs);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        loadData(sessionToken, profile.id);
+      }
+    };
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollTimer);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, sessionToken, profile?.id, autoSync, hasRunningPipeline, recentTriggerUntil, loadData]);
 
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault();
@@ -181,7 +245,11 @@ export default function DashboardPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Trigger failed");
-      setStatusBanner(`Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"}`);
+      setStatusBanner(`Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"} — auto-updating live`);
+      setRecentTriggerUntil(Date.now() + 90000);
+      if (profile) {
+        loadData(sessionToken, profile.id);
+      }
     } catch (err) {
       setStatusBanner(err instanceof Error ? err.message : "Failed to trigger worker");
     } finally {
@@ -413,9 +481,60 @@ export default function DashboardPage() {
           </Link>
 
           <button
+            onClick={() => {
+              setShowStatus((s) => !s);
+              loadData(sessionToken, profile.id);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: showStatus ? "#1e293b" : "#11151e",
+              color: "#e2e8f0",
+              fontWeight: 700,
+              fontSize: 12.5,
+              cursor: "pointer",
+            }}
+          >
+            <Activity size={14} color={busy || hasRunningPipeline ? "#facc15" : "#10b981"} />
+            Current Status
+          </button>
+
+          <button
+            onClick={() => setAutoSync((v) => !v)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: "1px solid #232b3b",
+              background: autoSync ? "#0f291e" : "#11151e",
+              color: autoSync ? "#10b981" : "#94a3b8",
+              fontWeight: 700,
+              fontSize: 12,
+              cursor: "pointer",
+            }}
+            title={lastSyncedAt ? `Last synced at ${lastSyncedAt}` : "Toggle automatic live updates"}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: autoSync ? "#10b981" : "#64748b",
+              }}
+            />
+            {autoSync ? (hasRunningPipeline ? "Live (Syncing 4s)" : "Auto-Sync ON") : "Auto-Sync OFF"}
+          </button>
+
+          <button
             onClick={() => loadData(sessionToken, profile.id)}
             style={{ padding: 9, borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#cbd5e1", cursor: "pointer" }}
-            title="Refresh"
+            title={lastSyncedAt ? `Refresh now (Last: ${lastSyncedAt})` : "Refresh"}
           >
             <RefreshCw size={16} />
           </button>
@@ -433,6 +552,51 @@ export default function DashboardPage() {
           </button>
         </div>
       </header>
+
+      {showStatus && (
+        <section
+          style={{
+            marginTop: 14,
+            padding: 16,
+            borderRadius: 12,
+            background: "#11151e",
+            border: "1px solid #2e374b",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>CURRENT ACTION</div>
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: busy || hasRunningPipeline ? "#facc15" : "#10b981" }}>
+              {busy ? "Dispatching Pipeline..." : hasRunningPipeline ? "Pipeline Running..." : "Idle / Ready"}
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>LATEST PIPELINE RUN</div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: "#e2e8f0" }}>
+              {runs[0] ? `${runs[0].status.toUpperCase()} (${runs[0].processed_count} ok, ${runs[0].error_count} err)` : "No runs yet"}
+            </div>
+            {runs[0] && (
+              <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
+                {new Date(runs[0].started_at).toLocaleString()}
+              </div>
+            )}
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>CONTENT COUNTS</div>
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: "#e2e8f0" }}>
+              {posts.length} Posts • {stories.length} Stories
+            </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>AUTO-SYNC</div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: autoSync ? "#10b981" : "#94a3b8" }}>
+              {autoSync ? "ON (Live)" : "OFF"} {lastSyncedAt ? `• ${lastSyncedAt}` : ""}
+            </div>
+          </div>
+        </section>
+      )}
 
       {statusBanner && (
         <div style={{ marginTop: 14, padding: "10px 14px", borderRadius: 10, background: "#171d29", border: "1px solid #323d52", fontSize: 13, color: "#facc15" }}>
