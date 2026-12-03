@@ -48,6 +48,12 @@ def _now_local(cfg: Settings) -> datetime:
         return datetime.now(timezone(timedelta(hours=5, minutes=30)))
 
 
+def _scheduled_slot(now_local: datetime, scheduled: bool) -> tuple[str, datetime]:
+    """Align scheduled pre-hour runs (e.g. :53 IST) with the target IST hour slot."""
+    effective = now_local + timedelta(minutes=15) if scheduled else now_local
+    return effective.strftime("%Y-%m-%d-%H"), effective
+
+
 def _select_auto_template(
     picked: int,
     lang: str,
@@ -134,6 +140,7 @@ def _load_automation_state(cfg: Settings, store: SupabaseStore) -> dict[str, Any
         "last_error_notified_at": "",
         "last_run_at": "",
         "last_run_status": "",
+        "last_scheduled_slot": "",
     }
     local_path = cfg.output_dir / ".automation_state.json"
     local_state: dict[str, Any] = {}
@@ -235,11 +242,12 @@ def run_cycle(
     template_mode: str = "auto",
     carousel: bool = False,
     carousel_style: str = "style1",
+    scheduled: bool = False,
 ) -> dict[str, Any]:
     cfg = settings or get_settings()
     store = SupabaseStore(cfg)
     limit = posts_per_language or cfg.posts_per_cycle
-    log.info("Starting cycle (supabase_enabled=%s, langs=%s, limit=%d, publish=%s)", store.enabled, languages, limit, publish)
+    log.info("Starting cycle (supabase_enabled=%s, langs=%s, limit=%d, publish=%s, scheduled=%s)", store.enabled, languages, limit, publish, scheduled)
 
     ledger_path = cfg.output_dir / ".processed_ids.json"
     titles_path = cfg.output_dir / ".processed_titles.json"
@@ -247,6 +255,24 @@ def run_cycle(
     local_titles = _load_local_titles(titles_path)
     state = _load_automation_state(cfg, store)
     now_local = _now_local(cfg)
+    slot_id, effective_local = _scheduled_slot(now_local, scheduled)
+
+    if scheduled and not force and state.get("last_scheduled_slot") == slot_id:
+        log.info("Skipping scheduled cycle: slot %s already completed.", slot_id)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        return {
+            "started_at": now_iso,
+            "finished_at": now_iso,
+            "processed_count": 0,
+            "error_count": 0,
+            "skipped": True,
+            "slot": slot_id,
+            "consecutive_error_runs": state.get("consecutive_error_runs", 0),
+            "shayari_index": state.get("shayari_index", 0),
+            "music_index": state.get("music_index", 0),
+            "errors": [],
+            "results": [],
+        }
 
     run_started = datetime.now(timezone.utc).isoformat()
     run_id = store.start_pipeline_run(
@@ -256,7 +282,7 @@ def run_cycle(
             "processed_count": 0,
             "error_count": 0,
             "status": "running",
-            "details": {"template": template_mode, "publish": publish, "local_hour": now_local.hour},
+            "details": {"template": template_mode, "publish": publish, "scheduled": scheduled, "slot": slot_id, "local_hour": effective_local.hour},
         }
     )
     results: list[dict[str, Any]] = []
@@ -278,7 +304,7 @@ def run_cycle(
             local_processed=local_processed,
             local_titles=local_titles,
             state=state,
-            now_local=now_local,
+            now_local=effective_local,
             results=results,
             errors=errors,
         )
@@ -295,6 +321,9 @@ def run_cycle(
         state["consecutive_error_runs"] = int(state.get("consecutive_error_runs", 0)) + 1
     elif len(results) > 0 and not errors:
         state["consecutive_error_runs"] = 0
+
+    if scheduled and len(results) > 0:
+        state["last_scheduled_slot"] = slot_id
 
     state["last_run_at"] = datetime.now(timezone.utc).isoformat()
     state["last_run_status"] = "partial_error" if errors and results else ("failed" if errors else "success")
@@ -374,6 +403,12 @@ def _execute_cycle_languages(
             except Exception as exc:
                 msg = f"[{lang}] Scrape failed: {exc}"
                 log.error(msg)
+                errors.append(msg)
+                continue
+
+            if not stories:
+                msg = f"[{lang}] Scraped 0 stories (RSS feeds unreachable or empty)"
+                log.warning(msg)
                 errors.append(msg)
                 continue
 
@@ -547,8 +582,19 @@ def _execute_cycle_languages(
                     ig_post_id = ""
                     ig_reel_id = ""
                     status = "generated"
+                    can_publish = bool(
+                        publish
+                        and ig_creds.get("ig_user_id")
+                        and ig_token
+                        and ig_creds.get("auto_publish", True)
+                    )
 
-                    if publish and ig_creds.get("ig_user_id") and ig_token and ig_creds.get("auto_publish", True):
+                    if can_publish:
+                        if not store.enabled:
+                            raise RuntimeError(
+                                "Cannot publish to Instagram: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
+                                "are required to host temporary public media URLs."
+                            )
                         if cfg.publish_mode in ("post", "reel_and_post"):
                             if is_carousel and len(carousel_public_urls) >= 2:
                                 ig_post_id = publish_carousel_post(
@@ -573,6 +619,8 @@ def _execute_cycle_languages(
                                 audio_name=f"{cfg.brand_name} • {reel_info['music_track']}",
                                 share_to_feed=True,
                             )
+                        if not (ig_post_id or ig_reel_id):
+                            raise RuntimeError("Instagram Graph API publish produced no media ID")
                         status = "published"
                         if cfg.cleanup_storage_after_publish and temp_keys:
                             store.delete_media(temp_keys)
@@ -602,7 +650,8 @@ def _execute_cycle_languages(
                         "published_at": datetime.now(timezone.utc).isoformat() if status == "published" else None,
                     }
                     store.save_generated_post(record)
-                    local_processed.add(dedupe_key)
+                    if not can_publish or status == "published":
+                        local_processed.add(dedupe_key)
                     if story_title:
                         seen_titles.append(story_title)
                         local_titles.setdefault(lang, []).append(story_title)
@@ -640,6 +689,7 @@ def main() -> int:
     parser.add_argument("--carousel", action="store_true", help="Generate multi-slide 9:16 carousel per story")
     parser.add_argument("--carousel-style", default="style1", choices=("style1", "style2", "magazine", "classic"), help="Carousel style (default style1 6-slide magazine)")
     parser.add_argument("--force", action="store_true", help="Re-render stories even if already processed")
+    parser.add_argument("--scheduled", action="store_true", help="Mark as hourly scheduled run and deduplicate per IST hour slot")
     args = parser.parse_args()
 
     pw, ph = (int(x) for x in args.size.split("x"))
@@ -654,6 +704,7 @@ def main() -> int:
         template_mode=args.template,
         carousel=args.carousel,
         carousel_style=args.carousel_style,
+        scheduled=args.scheduled,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2))
     print(f"Generated {summary['processed_count']} post+reel bundle(s).")

@@ -1,0 +1,178 @@
+import crypto from "node:crypto";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
+import { getAdminSupabase } from "@/lib/supabase";
+
+function secretsMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function getAlignedIstSlot(now = new Date()): { slot: string; istHour: number } {
+  // IST = UTC+05:30; +15m aligns pre-hour triggers (e.g. 19:53 -> 20:00 slot)
+  const istAlignedMs = now.getTime() + (5 * 60 + 30 + 15) * 60_000;
+  const d = new Date(istAlignedMs);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  return { slot: `${yyyy}-${mm}-${dd}-${hh}`, istHour: d.getUTCHours() };
+}
+
+async function handleCron(req: NextRequest) {
+  const expectedSecret = (process.env.CRON_SECRET || process.env.WORKER_SECRET || "").trim();
+  if (!expectedSecret) {
+    return NextResponse.json(
+      { error: "Configure CRON_SECRET or WORKER_SECRET in Vercel environment variables." },
+      { status: 500 }
+    );
+  }
+
+  const authHeader = req.headers.get("authorization") || "";
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const querySecret = req.nextUrl.searchParams.get("secret")?.trim() || "";
+  const providedSecret = bearerToken || querySecret;
+
+  if (!providedSecret || !secretsMatch(providedSecret, expectedSecret)) {
+    return NextResponse.json({ error: "Unauthorized cron request" }, { status: 401 });
+  }
+
+  const force = req.nextUrl.searchParams.get("force") === "true";
+  const { slot, istHour } = getAlignedIstSlot();
+  const startHour = Number(process.env.SCHEDULE_START_HOUR ?? 4);
+  const endHour = Number(process.env.SCHEDULE_END_HOUR ?? 23);
+
+  if (!force && (istHour < startHour || istHour > endHour)) {
+    return NextResponse.json({
+      ok: true,
+      skipped: true,
+      reason: `Outside ${startHour}:00-${endHour}:00 IST window`,
+      slot,
+      ist_hour: istHour,
+    });
+  }
+
+  const admin = getAdminSupabase();
+  if (admin && !force) {
+    try {
+      const { data: stateRow } = await admin
+        .from("automation_state")
+        .select("value")
+        .eq("key", "global")
+        .maybeSingle();
+      const lastSlot = (stateRow?.value as { last_scheduled_slot?: string } | null)?.last_scheduled_slot;
+      if (lastSlot === slot) {
+        return NextResponse.json({
+          ok: true,
+          skipped: true,
+          reason: "Scheduled slot already completed",
+          slot,
+        });
+      }
+
+      const recentCutoff = new Date(Date.now() - 20 * 60_000).toISOString();
+      const { data: activeRuns } = await admin
+        .from("pipeline_runs")
+        .select("id")
+        .eq("status", "running")
+        .gte("started_at", recentCutoff)
+        .limit(1);
+      if (activeRuns && activeRuns.length > 0) {
+        return NextResponse.json({
+          ok: true,
+          skipped: true,
+          reason: "Pipeline run already in progress",
+          slot,
+          run_id: activeRuns[0].id,
+        });
+      }
+    } catch {
+      // Non-fatal: continue dispatching if state tables haven't been migrated yet
+    }
+  }
+
+  const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
+  const workerSecret = process.env.WORKER_SECRET?.trim() || "";
+  if (workerUrl) {
+    const res = await fetch(`${workerUrl}/run-cycle`, {
+      method: "POST",
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        "Content-Type": "application/json",
+        ...(workerSecret ? { "X-Worker-Secret": workerSecret } : {}),
+      },
+      body: JSON.stringify({
+        languages: ["en", "hi"],
+        count: 2,
+        publish: true,
+        template: "auto",
+        scheduled: !force,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return NextResponse.json({ error: data.detail || "Worker request failed" }, { status: 502 });
+    }
+    return NextResponse.json({ ok: true, dispatcher: "worker", slot, ...data });
+  }
+
+  const ghRepo = process.env.GITHUB_REPO?.trim();
+  const ghToken = process.env.GITHUB_TOKEN?.trim();
+  if (ghRepo && ghToken) {
+    const ghRes = await fetch(
+      `https://api.github.com/repos/${ghRepo}/actions/workflows/autopilot.yml/dispatches`,
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ref: "main",
+          inputs: {
+            lang: "all",
+            count: "2",
+            publish: "true",
+            template: "auto",
+            scheduled: force ? "false" : "true",
+          },
+        }),
+      }
+    );
+    if (!ghRes.ok) {
+      const txt = await ghRes.text();
+      return NextResponse.json({ error: `GitHub dispatch failed: ${txt}` }, { status: 502 });
+    }
+    if (admin) {
+      try {
+        await admin.from("pipeline_runs").insert({
+          languages: ["en", "hi"],
+          processed_count: 0,
+          error_count: 0,
+          status: "running",
+          details: { dispatcher: "github_actions_cron", slot, template: "auto", publish: true },
+        });
+      } catch {
+        // Non-fatal
+      }
+    }
+    return NextResponse.json({ ok: true, dispatcher: "github_actions", status: "dispatched", slot });
+  }
+
+  return NextResponse.json(
+    { error: "Configure WORKER_URL or GITHUB_REPO + GITHUB_TOKEN in Vercel env." },
+    { status: 500 }
+  );
+}
+
+export async function GET(req: NextRequest) {
+  return handleCron(req);
+}
+
+export async function POST(req: NextRequest) {
+  return handleCron(req);
+}

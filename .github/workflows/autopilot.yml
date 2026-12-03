@@ -2,8 +2,8 @@ name: IGnews Unattended Cloud Autopilot
 
 on:
   schedule:
-    # Hourly from 4:00 AM to 11:00 PM IST (22:30-23:30 UTC prev day & 00:30-17:30 UTC)
-    - cron: "30 22-23,0-17 * * *"
+    # Hourly from 4:00 AM to 11:00 PM IST using off-peak :23 UTC (:53 IST) to avoid GitHub's :00/:30 cron congestion
+    - cron: "23 0-17,22-23 * * *"
     # 2nd Tuesday of the month Carousel check (05:00 UTC = 10:30 AM IST every Tuesday; job runs only on days 8-14)
     - cron: "0 5 * * 2"
   workflow_dispatch:
@@ -24,10 +24,18 @@ on:
         description: "Template (auto | morning_zennews | regular_news | tweet_news | style1_carousel | style2_carousel)"
         required: false
         default: "auto"
+      scheduled:
+        description: "Deduplicate per IST hour slot (true | false)"
+        required: false
+        default: "false"
+
+concurrency:
+  group: ignews-autopilot
+  cancel-in-progress: false
 
 jobs:
   run-pipeline:
-    if: github.event.schedule != '0 5 * * 2'
+    if: github.event_name != 'schedule' || github.event.schedule != '0 5 * * 2'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -77,6 +85,9 @@ jobs:
           FLAGS="--lang ${{ github.event.inputs.lang || 'all' }} --count ${{ github.event.inputs.count || '2' }} --template $TPL"
           if [ "${{ github.event.inputs.publish || 'true' }}" = "false" ]; then
             FLAGS="$FLAGS --no-publish"
+          fi
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.scheduled || 'false' }}" = "true" ]; then
+            FLAGS="$FLAGS --scheduled"
           fi
           python pipeline.py $FLAGS
 

@@ -33,6 +33,7 @@ _scheduler_status: dict[str, Any] = {
     "last_slot": "",
     "last_run_at": "",
     "last_error": "",
+    "slot_attempts": {},
 }
 
 
@@ -46,36 +47,74 @@ def _local_now(cfg: Settings) -> datetime:
 def _scheduler_loop() -> None:
     """Run the news pipeline every hour from 4 AM to 11 PM (Asia/Kolkata)."""
     log.info("Hourly scheduler thread started (4 AM - 11 PM).")
+    warned_missing_supabase = False
     while not _scheduler_stop.is_set():
+        wait_sec = 20.0
         try:
             cfg = get_settings()
             now_local = _local_now(cfg)
             slot = now_local.strftime("%Y-%m-%d-%H")
             in_window = cfg.schedule_start_hour <= now_local.hour <= cfg.schedule_end_hour
 
-            if in_window and now_local.minute <= 2 and _scheduler_status["last_slot"] != slot:
+            if not (cfg.supabase_url and cfg.supabase_service_role_key):
+                msg = (
+                    "Local hourly auto-publish paused: SUPABASE_SERVICE_ROLE_KEY not set in .env "
+                    "(Cloud Autopilot handles unattended IG publishing, or add key to .env)."
+                )
+                _scheduler_status["last_error"] = msg
+                if not warned_missing_supabase:
+                    log.warning(msg)
+                    warned_missing_supabase = True
+                _scheduler_stop.wait(60.0)
+                continue
+
+            warned_missing_supabase = False
+            attempts_map: dict[str, int] = _scheduler_status["slot_attempts"]
+            attempts = attempts_map.get(slot, 0)
+
+            if (
+                in_window
+                and now_local.minute <= 15
+                and _scheduler_status["last_slot"] != slot
+                and attempts < 3
+            ):
                 if _run_lock.acquire(blocking=False):
                     try:
-                        _scheduler_status["last_slot"] = slot
+                        attempts_map.clear()
+                        attempts_map[slot] = attempts + 1
                         _scheduler_status["last_run_at"] = now_local.isoformat()
                         _scheduler_status["last_error"] = ""
-                        log.info("Scheduler triggering hourly cycle for slot %s", slot)
-                        run_cycle(
+                        log.info("Scheduler triggering hourly cycle for slot %s (attempt %d)", slot, attempts + 1)
+                        summary = run_cycle(
                             languages=("en", "hi"),
                             posts_per_language=cfg.posts_per_cycle,
                             publish=True,
                             template_mode="auto",
+                            scheduled=True,
                         )
+                        if summary.get("skipped") or summary.get("processed_count", 0) > 0:
+                            _scheduler_status["last_slot"] = slot
+                        else:
+                            err_preview = "; ".join(summary.get("errors") or [])[:250] or "No stories processed"
+                            _scheduler_status["last_error"] = err_preview
+                            if attempts + 1 >= 3:
+                                _scheduler_status["last_slot"] = slot
+                            else:
+                                wait_sec = 60.0
                     except Exception as exc:
                         _scheduler_status["last_error"] = str(exc)
                         log.exception("Scheduled cycle failed for slot %s: %s", slot, exc)
+                        if attempts + 1 >= 3:
+                            _scheduler_status["last_slot"] = slot
+                        else:
+                            wait_sec = 60.0
                     finally:
                         _run_lock.release()
         except Exception as exc:
             _scheduler_status["last_error"] = str(exc)
             log.warning("Scheduler loop tick error: %s", exc)
 
-        _scheduler_stop.wait(20.0)
+        _scheduler_stop.wait(wait_sec)
 
 
 @asynccontextmanager
@@ -112,6 +151,7 @@ class TriggerRequest(BaseModel):
     template: str = "auto"
     carousel: bool = False
     carousel_style: str = "style1"
+    scheduled: bool = False
 
 
 class LocalGenerateRequest(BaseModel):
@@ -198,6 +238,7 @@ def trigger_cycle(
                 template_mode=req.template,
                 carousel=req.carousel,
                 carousel_style=req.carousel_style,
+                scheduled=req.scheduled,
             )
 
     background_tasks.add_task(_job)
