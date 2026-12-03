@@ -112,41 +112,79 @@ export default function DashboardPage() {
   const [dispatcherType, setDispatcherType] = useState<string>("");
   const fetchingRef = useRef(false);
   const lastAdminSyncRef = useRef<number>(0);
+  const refreshPromiseRef = useRef<Promise<{ token: string; transientError: boolean }> | null>(null);
+
+  const refreshSessionSingle = useCallback(async (): Promise<{ token: string; transientError: boolean }> => {
+    if (!supabase) return { token: "", transientError: false };
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
+
+    const p = (async () => {
+      try {
+        const { data, error } = await supabase.auth.refreshSession();
+        if (data.session?.access_token) {
+          setSessionToken(data.session.access_token);
+          return { token: data.session.access_token, transientError: false };
+        }
+        const isNetworkErr =
+          (typeof navigator !== "undefined" && !navigator.onLine) ||
+          error?.name === "AuthRetryableFetchError" ||
+          error?.status === 0 ||
+          /fetch|network|timeout/i.test(error?.message || "");
+        if (isNetworkErr) {
+          return { token: "", transientError: true };
+        }
+        setSessionToken("");
+        setProfile(null);
+        setAuthMsg("Session expired. Please sign in again.");
+        supabase.auth.signOut().catch(() => {});
+        return { token: "", transientError: false };
+      } catch {
+        return { token: "", transientError: true };
+      } finally {
+        refreshPromiseRef.current = null;
+      }
+    })();
+
+    refreshPromiseRef.current = p;
+    return p;
+  }, [supabase]);
 
   const resolveFreshToken = useCallback(
-    async (fallbackToken?: string): Promise<string> => {
+    async (): Promise<string> => {
       if (!supabase) return "";
       try {
         const { data } = await supabase.auth.getSession();
-        let session = data.session;
-        if (session) {
-          const expiresMs = (session.expires_at ?? 0) * 1000;
-          if (expiresMs && expiresMs < Date.now() + 60_000) {
-            const refreshed = await supabase.auth.refreshSession();
-            session = refreshed.data.session;
-          }
+        const session = data.session;
+        if (!session) {
+          setSessionToken("");
+          return "";
         }
-        if (session?.access_token) {
+        const expiresMs = (session.expires_at ?? 0) * 1000;
+        if (expiresMs && expiresMs < Date.now() + 60_000) {
+          const { token } = await refreshSessionSingle();
+          return token;
+        }
+        if (session.access_token) {
           setSessionToken(session.access_token);
           return session.access_token;
         }
       } catch {
-        // Fall through to fallback or sign-out state
+        // Transient error reading local session
       }
-      return fallbackToken || "";
+      return "";
     },
-    [supabase]
+    [supabase, refreshSessionSingle]
   );
 
   const safeApiFetch = useCallback(
     async (url: string, init: RequestInit = {}, tokenOverride?: string): Promise<Response | null> => {
       if (!supabase) return null;
-      const activeToken = await resolveFreshToken(tokenOverride);
+      const activeToken = tokenOverride || (await resolveFreshToken());
       if (!activeToken) return null;
 
       const doFetch = async (tok: string) => {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12000);
+        const timer = setTimeout(() => controller.abort(new DOMException("Request timed out", "TimeoutError")), 12000);
         try {
           const headers = new Headers(init.headers);
           headers.set("Authorization", `Bearer ${tok}`);
@@ -159,16 +197,14 @@ export default function DashboardPage() {
       try {
         let res = await doFetch(activeToken);
         if (res.status === 401) {
-          const refreshed = await supabase.auth.refreshSession();
-          const newToken = refreshed.data.session?.access_token;
-          if (newToken) {
-            setSessionToken(newToken);
-            res = await doFetch(newToken);
-          } else {
-            setSessionToken("");
-            setProfile(null);
-            setAuthMsg("Session expired. Please sign in again.");
-            return null;
+          const { token: newToken } = await refreshSessionSingle();
+          if (!newToken) return null;
+          res = await doFetch(newToken);
+          if (res.status === 401) {
+            const errJson = await res.clone().json().catch(() => null);
+            const msg = errJson?.error || "Unauthorized";
+            setStatusBanner(`API auth failed (401): ${msg}. Auto-sync paused — sign out and back in or check server config.`);
+            setAutoSync(false);
           }
         }
         return res;
@@ -176,18 +212,17 @@ export default function DashboardPage() {
         return null;
       }
     },
-    [supabase, resolveFreshToken]
+    [supabase, resolveFreshToken, refreshSessionSingle]
   );
 
   const loadData = useCallback(
     async (token: string, userId: string, includeAdmin = false) => {
       if (!supabase || fetchingRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
       fetchingRef.current = true;
       try {
-        const activeToken = await resolveFreshToken(token);
+        const activeToken = await resolveFreshToken();
         if (!activeToken) {
-          setSessionToken("");
-          setProfile(null);
           return;
         }
 
@@ -199,6 +234,11 @@ export default function DashboardPage() {
           safeApiFetch("/api/trigger", {}, activeToken),
         ]);
 
+        // If session was invalidated during this fetch, do not re-populate profile
+        if (trigRes === null && !(await supabase.auth.getSession()).data.session) {
+          return;
+        }
+
         if (prof) setProfile(prof as Profile);
         setStories((st as Story[]) || []);
         setPosts((gp as GeneratedPost[]) || []);
@@ -209,6 +249,10 @@ export default function DashboardPage() {
           if (trigJson?.github_run !== undefined) setGithubRun(trigJson.github_run);
         }
         setLastSyncedAt(new Date().toLocaleTimeString());
+
+        if (trigRes && trigRes.status === 401) {
+          return;
+        }
 
         const shouldFetchAdmin =
           prof?.role === "admin" && (includeAdmin || Date.now() - lastAdminSyncRef.current > 60_000);
@@ -254,15 +298,18 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (data.session) {
-        const fresh = await resolveFreshToken(data.session.access_token);
-        if (fresh) {
-          setSessionToken(fresh);
-          loadData(fresh, data.session.user.id, true);
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        if (data.session) {
+          const fresh = await resolveFreshToken();
+          if (fresh) {
+            setSessionToken(fresh);
+            loadData(fresh, data.session.user.id, true);
+          }
         }
-      }
-    });
+      })
+      .catch(() => {});
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT" || !session) {
@@ -280,7 +327,17 @@ export default function DashboardPage() {
 
   // Real-time Supabase subscriptions + smart polling fallback so actions auto-update without reloading
   const isGithubRunning = githubRun?.status === "queued" || githubRun?.status === "in_progress";
-  const hasRunningPipeline = isGithubRunning || runs.some((r) => r.status === "running");
+  const ghCompletedAt =
+    githubRun?.status === "completed" && githubRun.updated_at ? new Date(githubRun.updated_at).getTime() : 0;
+  const hasRunningPipeline =
+    isGithubRunning ||
+    runs.some((r) => {
+      if (r.status !== "running") return false;
+      const startedMs = new Date(r.started_at).getTime();
+      if (Date.now() - startedMs > 15 * 60_000) return false;
+      if (ghCompletedAt && startedMs <= ghCompletedAt) return false;
+      return true;
+    });
   useEffect(() => {
     if (!supabase || !sessionToken || !profile?.id || !autoSync) return;
 

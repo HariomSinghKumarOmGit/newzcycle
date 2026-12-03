@@ -27,7 +27,13 @@ export async function authenticateRequest(req: Request) {
   if (!token) return { error: "Missing Bearer token", status: 401 as const };
 
   const { data: userData, error: userErr } = await admin.auth.getUser(token);
-  if (userErr || !userData?.user) return { error: "Invalid session", status: 401 as const };
+  if (userErr || !userData?.user) {
+    const msg = userErr?.message || "Invalid session";
+    if (/invalid api key/i.test(msg)) {
+      return { error: "Server SUPABASE_SERVICE_ROLE_KEY is invalid", status: 500 as const };
+    }
+    return { error: `Invalid session: ${msg}`, status: 401 as const };
+  }
 
   const { data: profile } = await admin
     .from("profiles")
