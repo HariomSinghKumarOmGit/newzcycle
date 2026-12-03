@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -29,6 +30,26 @@ import requests
 from config import Settings
 
 log = logging.getLogger("ignews.ai")
+
+_gemini_cooldown_until: float = 0.0
+
+
+def _build_gemini_client(api_key: str, timeout_ms: int = 20_000):
+    from google import genai
+    from google.genai import types
+
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=timeout_ms,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+
+
+def _is_transient_gemini_overload(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("503", "429", "service_unavailable", "unavailable", "resource_exhausted", "too many requests"))
 
 PILLAR_KEYWORDS = {
     "finance": (
@@ -149,12 +170,11 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
 
 
 def _call_gemini_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
-    if not settings.gemini_api_key:
+    global _gemini_cooldown_until
+    if not settings.gemini_api_key or time.monotonic() < _gemini_cooldown_until:
         return None
     try:
-        from google import genai
-
-        client = genai.Client(api_key=settings.gemini_api_key)
+        client = _build_gemini_client(settings.gemini_api_key, timeout_ms=20_000)
         interaction = client.interactions.create(
             model=settings.gemini_text_model or "gemini-3.8-flash",
             input=prompt,
@@ -164,7 +184,11 @@ def _call_gemini_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
         if isinstance(parsed, dict) and parsed.get("headline_top"):
             return parsed
     except Exception as exc:
-        log.warning("Gemini copy call failed, falling back: %s", exc)
+        if _is_transient_gemini_overload(exc):
+            _gemini_cooldown_until = time.monotonic() + 120.0
+            log.warning("Gemini overloaded (503/429); cooling down 120s and falling back immediately: %s", exc)
+        else:
+            log.warning("Gemini copy call failed, falling back: %s", exc)
     return None
 
 
@@ -568,12 +592,11 @@ def _generate_character_cf(prompt: str, settings: Settings) -> tuple[bytes, str]
 
 
 def _generate_character_gemini(prompt: str, settings: Settings) -> tuple[bytes, str] | None:
-    if not settings.gemini_api_key or not settings.gemini_image_model:
+    global _gemini_cooldown_until
+    if not settings.gemini_api_key or not settings.gemini_image_model or time.monotonic() < _gemini_cooldown_until:
         return None
     try:
-        from google import genai
-
-        client = genai.Client(api_key=settings.gemini_api_key)
+        client = _build_gemini_client(settings.gemini_api_key, timeout_ms=25_000)
         interaction = client.interactions.create(
             model=settings.gemini_image_model,
             input=prompt,
@@ -584,6 +607,8 @@ def _generate_character_gemini(prompt: str, settings: Settings) -> tuple[bytes, 
             mime = _is_valid_image_bytes(raw) or (interaction.output_image.mime_type or "image/png")
             return raw, mime
     except Exception as exc:
+        if _is_transient_gemini_overload(exc):
+            _gemini_cooldown_until = time.monotonic() + 120.0
         log.info("Gemini image generation skipped: %s", exc)
     return None
 
