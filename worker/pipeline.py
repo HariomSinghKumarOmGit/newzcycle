@@ -317,18 +317,23 @@ def run_cycle(
         _save_local_ledger(ledger_path, local_processed)
     _save_local_titles(titles_path, local_titles)
 
-    if errors and (len(results) == 0 or len(errors) >= 2):
+    published_count = sum(1 for r in results if r.get("status") == "published")
+    if errors and (len(results) == 0 or len(errors) >= 2 or (publish and published_count == 0)):
         state["consecutive_error_runs"] = int(state.get("consecutive_error_runs", 0)) + 1
     elif len(results) > 0 and not errors:
         state["consecutive_error_runs"] = 0
 
-    if scheduled and len(results) > 0:
+    if scheduled and (published_count > 0 if publish else len(results) > 0):
         state["last_scheduled_slot"] = slot_id
 
     state["last_run_at"] = datetime.now(timezone.utc).isoformat()
     state["last_run_status"] = "partial_error" if errors and results else ("failed" if errors else "success")
 
-    if int(state.get("consecutive_error_runs", 0)) >= cfg.persistent_error_threshold and errors:
+    has_ig_auth_block = any(
+        tok in " ".join(errors).lower()
+        for tok in ("api access blocked", "oauthexception", "invalid oauth access token", "error_subcode")
+    )
+    if errors and (has_ig_auth_block or int(state.get("consecutive_error_runs", 0)) >= cfg.persistent_error_threshold):
         _dispatch_persistent_error_alert(cfg, store, state, errors, languages)
 
     _save_automation_state(cfg, store, state)
@@ -337,6 +342,7 @@ def run_cycle(
         "started_at": run_started,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "processed_count": len(results),
+        "published_count": published_count,
         "error_count": len(errors),
         "consecutive_error_runs": state.get("consecutive_error_runs", 0),
         "shayari_index": state.get("shayari_index", 0),
@@ -707,7 +713,9 @@ def main() -> int:
         scheduled=args.scheduled,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2))
-    print(f"Generated {summary['processed_count']} post+reel bundle(s).")
+    print(f"Generated {summary['processed_count']} post+reel bundle(s) ({summary.get('published_count', 0)} published).")
+    if not args.no_publish and summary["error_count"] > 0 and summary.get("published_count", 0) == 0:
+        return 1
     return 0 if summary["processed_count"] > 0 or summary["error_count"] == 0 else 1
 
 

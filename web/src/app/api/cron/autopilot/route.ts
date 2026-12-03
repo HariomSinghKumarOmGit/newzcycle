@@ -21,6 +21,14 @@ function getAlignedIstSlot(now = new Date()): { slot: string; istHour: number } 
   return { slot: `${yyyy}-${mm}-${dd}-${hh}`, istHour: d.getUTCHours() };
 }
 
+function isWithinIstWindow(hour: number, startHour: number, endHour: number): boolean {
+  if (startHour <= endHour) {
+    return hour >= startHour && hour <= endHour;
+  }
+  // Wraps past midnight (e.g. 4 AM .. 00:00 AM -> hours 4..23 and 0)
+  return hour >= startHour || hour <= endHour;
+}
+
 async function handleCron(req: NextRequest) {
   const expectedSecret = (process.env.CRON_SECRET || process.env.WORKER_SECRET || "").trim();
   if (!expectedSecret) {
@@ -42,9 +50,9 @@ async function handleCron(req: NextRequest) {
   const force = req.nextUrl.searchParams.get("force") === "true";
   const { slot, istHour } = getAlignedIstSlot();
   const startHour = Number(process.env.SCHEDULE_START_HOUR ?? 4);
-  const endHour = Number(process.env.SCHEDULE_END_HOUR ?? 23);
+  const endHour = Number(process.env.SCHEDULE_END_HOUR ?? 0);
 
-  if (!force && (istHour < startHour || istHour > endHour)) {
+  if (!force && !isWithinIstWindow(istHour, startHour, endHour)) {
     return NextResponse.json({
       ok: true,
       skipped: true,

@@ -44,9 +44,15 @@ def _local_now(cfg: Settings) -> datetime:
         return datetime.now(timezone(timedelta(hours=5, minutes=30)))
 
 
+def _in_schedule_window(hour: int, start_hour: int, end_hour: int) -> bool:
+    if start_hour <= end_hour:
+        return start_hour <= hour <= end_hour
+    return hour >= start_hour or hour <= end_hour
+
+
 def _scheduler_loop() -> None:
-    """Run the news pipeline every hour from 4 AM to 11 PM (Asia/Kolkata)."""
-    log.info("Hourly scheduler thread started (4 AM - 11 PM).")
+    """Run the news pipeline every hour from 4 AM to 12 AM / 00:00 (Asia/Kolkata)."""
+    log.info("Hourly scheduler thread started (4 AM - 12 AM / 00:00).")
     warned_missing_supabase = False
     while not _scheduler_stop.is_set():
         wait_sec = 20.0
@@ -54,7 +60,7 @@ def _scheduler_loop() -> None:
             cfg = get_settings()
             now_local = _local_now(cfg)
             slot = now_local.strftime("%Y-%m-%d-%H")
-            in_window = cfg.schedule_start_hour <= now_local.hour <= cfg.schedule_end_hour
+            in_window = _in_schedule_window(now_local.hour, cfg.schedule_start_hour, cfg.schedule_end_hour)
 
             if not (cfg.supabase_url and cfg.supabase_service_role_key):
                 msg = (

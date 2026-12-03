@@ -77,10 +77,10 @@ class Settings:
     publish_mode: str = os.getenv("PUBLISH_MODE", "reel_and_post").strip().lower()  # reel | post | reel_and_post
     cleanup_storage_after_publish: bool = os.getenv("CLEANUP_STORAGE_AFTER_PUBLISH", "true").lower() == "true"
 
-    # Hourly Scheduler (4 AM to 11 PM IST) & Persistent Error Alerts
+    # Hourly Scheduler (4 AM to 12 AM / 00:00 IST) & Persistent Error Alerts
     auto_scheduler_enabled: bool = os.getenv("AUTO_SCHEDULER_ENABLED", "true").lower() == "true"
     schedule_start_hour: int = int(os.getenv("SCHEDULE_START_HOUR", "4"))
-    schedule_end_hour: int = int(os.getenv("SCHEDULE_END_HOUR", "23"))
+    schedule_end_hour: int = int(os.getenv("SCHEDULE_END_HOUR", "0"))
     morning_post_hour: int = int(os.getenv("MORNING_POST_HOUR", "7"))
     schedule_timezone: str = os.getenv("SCHEDULE_TIMEZONE", "Asia/Kolkata").strip()
     persistent_error_threshold: int = int(os.getenv("PERSISTENT_ERROR_THRESHOLD", "2"))
