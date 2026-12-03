@@ -30,7 +30,7 @@ from ig_publisher import (
     resolve_ig_credentials,
 )
 from music_and_reel import build_reel_mp4
-from news_extractor import scrape_news_profile
+from news_extractor import enrich_story_from_web_sources, scrape_news_profile
 from post_renderer import StudioRenderer, TEMPLATES
 from supabase_store import SupabaseStore
 
@@ -461,6 +461,7 @@ def _execute_cycle_languages(
                     shayari_idx = int(state.get("shayari_index", 0))
                     music_idx = int(state.get("music_index", 0))
 
+                    enrich_story_from_web_sources(story, language=lang, max_sources=5)
                     store.upsert_story(story)
                     brief = generate_post_brief(story, language=lang, settings=cfg)
                     brief = enrich_brief_for_edition(

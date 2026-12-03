@@ -144,13 +144,16 @@ def _strip_json_fences(raw: str) -> str:
 
 def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) -> str:
     lang_name = "Hindi (Devanagari script only, natural punchy newsroom Hindi)" if language == "hi" else "English (crisp editorial Indian/Global news English)"
+    facts = story.get("multi_source_facts") or []
+    facts_block = ("\nMulti-source reporting:\n- " + "\n- ".join(facts[:5])) if facts else ""
     return (
         f"You are the Lead Visual Editor & Viral News Copywriter for '{brand_name}'.\n"
         f"Convert this news story into an ultra-high-engagement Instagram 9:16 post, Carousel & Reel copy in {lang_name}.\n\n"
         f"Title: {story.get('title', '')}\n"
         f"Summary: {story.get('summary', '')}\n"
-        f"Sources: {', '.join(story.get('sources', [])[:4])}\n"
-        f"Tags: {', '.join(story.get('psychology_tags', []))}\n\n"
+        f"Sources: {', '.join(story.get('sources', [])[:5])}\n"
+        f"Tags: {', '.join(story.get('psychology_tags', []))}"
+        f"{facts_block}\n\n"
         "Return ONLY valid JSON with these exact keys:\n"
         "{\n"
         '  "pillar": "politics" | "finance" | "global" | "breaking" | "viral",\n'
@@ -567,9 +570,12 @@ def resolve_two_distinct_images(
     stories_pool: list[dict[str, Any]],
     char_uri: str = "",
 ) -> tuple[str, str]:
-    """Return (primary_uri, distinct_secondary_uri) with no blank boxes and no duplicate image."""
+    """Return (primary_uri, distinct_secondary_uri) using only story-relevant images & keyword web search."""
+    from news_extractor import search_web_images
+
+    is_raster_char = bool(char_uri and not char_uri.startswith("data:image/svg+xml"))
     primary_urls: list[str] = []
-    for u in [story.get("image_url"), *(story.get("image_candidates") or [])]:
+    for u in [story.get("image_url"), *(story.get("image_candidates") or []), brief.get("second_image_url")]:
         su = str(u or "").strip()
         if su and su not in primary_urls:
             primary_urls.append(su)
@@ -583,35 +589,34 @@ def resolve_two_distinct_images(
             img1_url = u
             break
 
-    if not img1_uri and char_uri:
-        img1_uri = char_uri
-
-    secondary_urls: list[str] = []
-    for u in [
-        *(story.get("image_candidates") or []),
-        brief.get("second_image_url"),
-    ]:
-        su = str(u or "").strip()
-        if su and su != img1_url and su not in secondary_urls:
-            secondary_urls.append(su)
-
-    cur_id = str(story.get("story_id") or "")
-    for other in stories_pool:
-        if str(other.get("story_id") or "") == cur_id:
-            continue
-        for u in [other.get("image_url"), *(other.get("image_candidates") or [])]:
-            su = str(u or "").strip()
-            if su and su != img1_url and su not in secondary_urls:
-                secondary_urls.append(su)
-
     img2_uri = ""
-    for u in secondary_urls[:10]:
+    for u in primary_urls:
+        if u == img1_url:
+            continue
         uri = download_image_as_data_uri(u)
         if uri and uri != img1_uri:
             img2_uri = uri
             break
 
-    if not img2_uri and char_uri and char_uri != img1_uri:
+    # If fewer than 2 real story-specific images downloaded, search the internet by story keywords
+    if not img1_uri or not img2_uri:
+        web_urls = search_web_images(str(story.get("title") or ""), max_images=8)
+        for u in web_urls:
+            if u == img1_url or u in primary_urls:
+                continue
+            uri = download_image_as_data_uri(u)
+            if not uri:
+                continue
+            if not img1_uri:
+                img1_uri = uri
+                img1_url = u
+            elif uri != img1_uri and not img2_uri:
+                img2_uri = uri
+                break
+
+    if not img1_uri and is_raster_char:
+        img1_uri = char_uri
+    if not img2_uri and is_raster_char and char_uri != img1_uri:
         img2_uri = char_uri
 
     return img1_uri, img2_uri

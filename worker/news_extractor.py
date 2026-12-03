@@ -16,7 +16,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -505,3 +505,172 @@ def scrape_news_profile(language: str, feeds: list[dict[str, str]] | None = None
     enrich_story_images(selected, max_fetch=len(selected))
     log.info("Scraped language=%s -> %d top stories (%d with images)", language, len(selected), sum(1 for s in selected if s.get("image_url")))
     return selected
+
+
+def _clean_search_query(raw_title: str, max_words: int = 9) -> str:
+    cleaned = re.sub(
+        r"\s*[-|]\s*(?:Times of India|Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times|Decrypt|CoinDesk|News18|Live Hindustan|Amar Ujala|Dainik Jagran).*$",
+        "",
+        raw_title or "",
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[\"'`“”‘’!?()\[\]:;]", " ", cleaned)
+    words = [w for w in cleaned.split() if len(w) > 1]
+    return " ".join(words[:max_words]).strip()
+
+
+def _extract_bing_real_url(bing_link: str) -> str:
+    try:
+        parsed = urlparse(bing_link)
+        qs = parse_qs(parsed.query)
+        if "url" in qs and qs["url"]:
+            return unquote(qs["url"][0]).strip()
+    except Exception:
+        pass
+    return bing_link
+
+
+def _is_preferred_photo_url(url: str) -> bool:
+    low = url.lower()
+    clipart_tokens = ("pngimg.com", "logosmarcas", "clipart", "vector", "freepik", "shutterstock", "alamy", "istockphoto", "dreamstime", "123rf")
+    return not any(tok in low for tok in clipart_tokens)
+
+
+def search_web_images(query: str, max_images: int = 8) -> list[str]:
+    """Search the internet (Bing Images + Wikimedia Commons) for real story photos by keyword."""
+    clean_q = _clean_search_query(query, max_words=8)
+    if not clean_q:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(u: str) -> None:
+        if len(found) >= max_images or not is_valid_image_url(u):
+            return
+        key = u.split("?", 1)[0].rstrip("/")
+        if key not in seen:
+            seen.add(key)
+            found.append(u)
+
+    try:
+        bing_url = f"https://www.bing.com/images/search?q={quote_plus(clean_q)}&qft=+filterui:photo-photo&first=1"
+        resp = requests.get(bing_url, headers=HEADERS, timeout=10)
+        if resp.status_code == 200 and resp.text:
+            murls = re.findall(r"murl&quot;:&quot;(https?://[^&]+?)&quot;", resp.text)
+            preferred = [u for u in murls if _is_preferred_photo_url(u)]
+            others = [u for u in murls if not _is_preferred_photo_url(u)]
+            for u in [*preferred, *others]:
+                _add(u)
+    except Exception as exc:
+        log.warning("Bing image search failed for '%s': %s", clean_q[:50], exc)
+
+    if len(found) < 2:
+        try:
+            wiki_resp = requests.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrnamespace": "6",
+                    "gsrsearch": clean_q,
+                    "gsrlimit": "6",
+                    "prop": "imageinfo",
+                    "iiprop": "url",
+                    "format": "json",
+                },
+                headers={"User-Agent": "IGnewsAutomator/1.0"},
+                timeout=8,
+            )
+            if wiki_resp.status_code == 200:
+                pages = (wiki_resp.json().get("query") or {}).get("pages") or {}
+                for page in pages.values():
+                    for info in page.get("imageinfo") or []:
+                        _add(str(info.get("url") or ""))
+        except Exception as exc:
+            log.warning("Wikimedia image search failed for '%s': %s", clean_q[:50], exc)
+
+    return found
+
+
+def enrich_story_from_web_sources(
+    story: dict[str, Any],
+    language: str = "en",
+    max_sources: int = 5,
+) -> dict[str, Any]:
+    """Search 4-5 internet news sources for the story's keywords to gather facts and real photos."""
+    query = _clean_search_query(str(story.get("title") or ""), max_words=9)
+    if not query:
+        return story
+
+    mkt = "hi-IN" if language == "hi" else "en-IN"
+    rss_url = f"https://www.bing.com/news/search?q={quote_plus(query)}&format=rss&mkt={mkt}"
+    matched_urls: list[str] = []
+    multi_facts: list[str] = []
+    sources: list[str] = list(story.get("sources") or [])
+    if story.get("url") and "news.google.com" not in str(story.get("url")).lower():
+        matched_urls.append(str(story["url"]))
+
+    try:
+        resp = requests.get(rss_url, headers=HEADERS, timeout=10)
+        if resp.status_code == 200 and resp.content:
+            root = ET.fromstring(resp.content)
+            for it in root.findall(".//item")[: max_sources * 2]:
+                title = _clean_text(it.findtext("title"))
+                desc = _clean_text(it.findtext("description"))
+                raw_link = (it.findtext("link") or "").strip()
+                real_url = _extract_bing_real_url(raw_link)
+                src_name = _clean_text(it.findtext("{http://schemas.microsoft.com/news/2008/01/rss}Source") or it.findtext("source"))
+                if not src_name and real_url:
+                    src_name = urlparse(real_url).netloc.replace("www.", "")
+                if src_name and src_name not in sources:
+                    sources.append(src_name)
+                if desc and len(multi_facts) < max_sources:
+                    fact_line = f"{src_name or 'News'}: {desc[:220]}"
+                    if fact_line not in multi_facts:
+                        multi_facts.append(fact_line)
+                elif title and len(multi_facts) < max_sources:
+                    fact_line = f"{src_name or 'News'}: {title[:180]}"
+                    if fact_line not in multi_facts:
+                        multi_facts.append(fact_line)
+                if real_url and real_url not in matched_urls and "bing.com" not in urlparse(real_url).netloc.lower():
+                    matched_urls.append(real_url)
+                if len(matched_urls) >= max_sources and len(multi_facts) >= max_sources:
+                    break
+    except Exception as exc:
+        log.warning("Multi-source Bing News enrichment failed for '%s': %s", query[:50], exc)
+
+    cands: list[str] = list(story.get("image_candidates") or [])
+    if is_valid_image_url(story.get("image_url")) and story["image_url"] not in cands:
+        cands.insert(0, str(story["image_url"]))
+
+    if matched_urls:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+            futs = [pool.submit(resolve_article_images, u, 7.0, 3) for u in matched_urls[:max_sources]]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    for img in fut.result():
+                        if img not in cands:
+                            cands.append(img)
+                except Exception:
+                    pass
+
+    if len(cands) < 3:
+        for img in search_web_images(query, max_images=8):
+            if img not in cands:
+                cands.append(img)
+
+    story["sources"] = sources[:6]
+    story["multi_source_facts"] = multi_facts[:max_sources]
+    story["image_candidates"] = cands
+    if not is_valid_image_url(story.get("image_url")) and cands:
+        story["image_url"] = cands[0]
+    if not story.get("summary") and multi_facts:
+        story["summary"] = " ".join(multi_facts[:2])[:360]
+
+    log.info(
+        "Enriched '%s' from %d source(s) -> %d image candidate(s)",
+        query[:45],
+        len(story["sources"]),
+        len(cands),
+    )
+    return story
