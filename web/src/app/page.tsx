@@ -111,18 +111,92 @@ export default function DashboardPage() {
   const [githubRun, setGithubRun] = useState<GitHubRunStatus | null>(null);
   const [dispatcherType, setDispatcherType] = useState<string>("");
   const fetchingRef = useRef(false);
+  const lastAdminSyncRef = useRef<number>(0);
+
+  const resolveFreshToken = useCallback(
+    async (fallbackToken?: string): Promise<string> => {
+      if (!supabase) return "";
+      try {
+        const { data } = await supabase.auth.getSession();
+        let session = data.session;
+        if (session) {
+          const expiresMs = (session.expires_at ?? 0) * 1000;
+          if (expiresMs && expiresMs < Date.now() + 60_000) {
+            const refreshed = await supabase.auth.refreshSession();
+            session = refreshed.data.session;
+          }
+        }
+        if (session?.access_token) {
+          setSessionToken(session.access_token);
+          return session.access_token;
+        }
+      } catch {
+        // Fall through to fallback or sign-out state
+      }
+      return fallbackToken || "";
+    },
+    [supabase]
+  );
+
+  const safeApiFetch = useCallback(
+    async (url: string, init: RequestInit = {}, tokenOverride?: string): Promise<Response | null> => {
+      if (!supabase) return null;
+      const activeToken = await resolveFreshToken(tokenOverride);
+      if (!activeToken) return null;
+
+      const doFetch = async (tok: string) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const headers = new Headers(init.headers);
+          headers.set("Authorization", `Bearer ${tok}`);
+          return await fetch(url, { ...init, headers, signal: controller.signal, cache: "no-store" });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      try {
+        let res = await doFetch(activeToken);
+        if (res.status === 401) {
+          const refreshed = await supabase.auth.refreshSession();
+          const newToken = refreshed.data.session?.access_token;
+          if (newToken) {
+            setSessionToken(newToken);
+            res = await doFetch(newToken);
+          } else {
+            setSessionToken("");
+            setProfile(null);
+            setAuthMsg("Session expired. Please sign in again.");
+            return null;
+          }
+        }
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    [supabase, resolveFreshToken]
+  );
 
   const loadData = useCallback(
-    async (token: string, userId: string) => {
+    async (token: string, userId: string, includeAdmin = false) => {
       if (!supabase || fetchingRef.current) return;
       fetchingRef.current = true;
       try {
+        const activeToken = await resolveFreshToken(token);
+        if (!activeToken) {
+          setSessionToken("");
+          setProfile(null);
+          return;
+        }
+
         const [{ data: prof }, { data: st }, { data: gp }, { data: pr }, trigRes] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", userId).single(),
           supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
           supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
           supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
-          fetch("/api/trigger", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).catch(() => null),
+          safeApiFetch("/api/trigger", {}, activeToken),
         ]);
 
         if (prof) setProfile(prof as Profile);
@@ -136,48 +210,73 @@ export default function DashboardPage() {
         }
         setLastSyncedAt(new Date().toLocaleTimeString());
 
-        if (prof?.role === "admin") {
+        const shouldFetchAdmin =
+          prof?.role === "admin" && (includeAdmin || Date.now() - lastAdminSyncRef.current > 60_000);
+        if (shouldFetchAdmin) {
+          lastAdminSyncRef.current = Date.now();
           const [accRes, igRes] = await Promise.all([
-            fetch("/api/admin/access", { headers: { Authorization: `Bearer ${token}` } }),
-            fetch("/api/admin/ig", { headers: { Authorization: `Bearer ${token}` } }),
+            safeApiFetch("/api/admin/access", {}, activeToken),
+            safeApiFetch("/api/admin/ig", {}, activeToken),
           ]);
-          if (accRes.ok) {
-            const accJson = await accRes.json();
-            setUsers(accJson.users || []);
-            setScrapers(accJson.scrapers || []);
-            setAccessRows(accJson.access || []);
+          if (accRes && accRes.ok) {
+            const accJson = await accRes.json().catch(() => null);
+            if (accJson) {
+              setUsers(accJson.users || []);
+              setScrapers(accJson.scrapers || []);
+              setAccessRows(accJson.access || []);
+            }
           }
-          if (igRes.ok) {
-            const igJson = await igRes.json();
-            const list: IgAccount[] = igJson.accounts || [];
-            setIgAccounts(list);
-            setTokenInputs((prev) => {
-              const next = { ...prev };
-              for (const a of list) {
-                if (!next[a.account_key]) {
-                  next[a.account_key] = { uid: a.ig_user_id || "", token: "" };
+          if (igRes && igRes.ok) {
+            const igJson = await igRes.json().catch(() => null);
+            if (igJson) {
+              const list: IgAccount[] = igJson.accounts || [];
+              setIgAccounts(list);
+              setTokenInputs((prev) => {
+                const next = { ...prev };
+                for (const a of list) {
+                  if (!next[a.account_key]) {
+                    next[a.account_key] = { uid: a.ig_user_id || "", token: "" };
+                  }
                 }
-              }
-              return next;
-            });
+                return next;
+              });
+            }
           }
         }
+      } catch {
+        // Non-fatal: next auto-sync tick or manual refresh will retry cleanly
       } finally {
         fetchingRef.current = false;
       }
     },
-    [supabase]
+    [supabase, resolveFreshToken, safeApiFetch]
   );
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
+    supabase.auth.getSession().then(async ({ data }) => {
       if (data.session) {
-        setSessionToken(data.session.access_token);
-        loadData(data.session.access_token, data.session.user.id);
+        const fresh = await resolveFreshToken(data.session.access_token);
+        if (fresh) {
+          setSessionToken(fresh);
+          loadData(fresh, data.session.user.id, true);
+        }
       }
     });
-  }, [supabase, loadData]);
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || !session) {
+        setSessionToken("");
+        setProfile(null);
+        return;
+      }
+      setSessionToken(session.access_token);
+    });
+
+    return () => {
+      authSub.subscription.unsubscribe();
+    };
+  }, [supabase, resolveFreshToken, loadData]);
 
   // Real-time Supabase subscriptions + smart polling fallback so actions auto-update without reloading
   const isGithubRunning = githubRun?.status === "queued" || githubRun?.status === "in_progress";
@@ -252,14 +351,12 @@ export default function DashboardPage() {
     setBusy(true);
     setStatusBanner("Dispatching cloud news extraction, AI art & Reel music pipeline...");
     try {
-      const res = await fetch("/api/trigger", {
+      const res = await safeApiFetch("/api/trigger", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${sessionToken}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lang: langFilter, count: 2, publish, template: triggerTemplate }),
       });
+      if (!res) throw new Error("Request timed out or session expired");
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Trigger failed");
       setStatusBanner(`Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"} — auto-updating live`);
@@ -275,9 +372,9 @@ export default function DashboardPage() {
   }
 
   async function toggleAccess(userId: string, scraperId: string, granted: boolean) {
-    await fetch("/api/admin/access", {
+    await safeApiFetch("/api/admin/access", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: granted ? "revoke" : "grant",
         user_id: userId,
@@ -286,14 +383,14 @@ export default function DashboardPage() {
         can_publish: true,
       }),
     });
-    if (profile) loadData(sessionToken, profile.id);
+    if (profile) loadData(sessionToken, profile.id, true);
   }
 
   async function saveIgAccount(acc: IgAccount) {
     const vals = tokenInputs[acc.account_key] || { uid: acc.ig_user_id, token: "" };
-    const res = await fetch("/api/admin/ig", {
+    const res = await safeApiFetch("/api/admin/ig", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionToken}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         account_key: acc.account_key,
         ig_user_id: vals.uid,
@@ -301,9 +398,9 @@ export default function DashboardPage() {
         auto_publish: acc.auto_publish,
       }),
     });
-    if (res.ok && profile) {
+    if (res && res.ok && profile) {
       setStatusBanner(`Saved IG Graph API connection for ${acc.display_name}`);
-      loadData(sessionToken, profile.id);
+      loadData(sessionToken, profile.id, true);
     }
   }
 
@@ -549,7 +646,7 @@ export default function DashboardPage() {
           </button>
 
           <button
-            onClick={() => loadData(sessionToken, profile.id)}
+            onClick={() => loadData(sessionToken, profile.id, true)}
             style={{ padding: 9, borderRadius: 8, border: "1px solid #232b3b", background: "#11151e", color: "#cbd5e1", cursor: "pointer" }}
             title={lastSyncedAt ? `Refresh now (Last: ${lastSyncedAt})` : "Refresh"}
           >
@@ -676,7 +773,10 @@ export default function DashboardPage() {
         </button>
         {profile.role === "admin" && (
           <button
-            onClick={() => setTab("admin")}
+            onClick={() => {
+              setTab("admin");
+              loadData(sessionToken, profile.id, true);
+            }}
             style={{
               display: "inline-flex",
               alignItems: "center",

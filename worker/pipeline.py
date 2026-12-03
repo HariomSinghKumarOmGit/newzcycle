@@ -75,14 +75,92 @@ def run_cycle(
     cfg = settings or get_settings()
     store = SupabaseStore(cfg)
     limit = posts_per_language or cfg.posts_per_cycle
+    log.info("Starting cycle (supabase_enabled=%s, langs=%s, limit=%d, publish=%s)", store.enabled, languages, limit, publish)
 
     ledger_path = cfg.output_dir / ".processed_ids.json"
     local_processed = _load_local_ledger(ledger_path)
 
     run_started = datetime.now(timezone.utc).isoformat()
+    run_id = store.start_pipeline_run(
+        {
+            "started_at": run_started,
+            "languages": list(languages),
+            "processed_count": 0,
+            "error_count": 0,
+            "status": "running",
+            "details": {"template": template_mode, "publish": publish},
+        }
+    )
     results: list[dict[str, Any]] = []
     errors: list[str] = []
 
+    try:
+        _execute_cycle_languages(
+            cfg=cfg,
+            store=store,
+            languages=languages,
+            limit=limit,
+            publish=publish,
+            use_cached_json=use_cached_json,
+            post_size=post_size,
+            force=force,
+            template_mode=template_mode,
+            carousel=carousel,
+            carousel_style=carousel_style,
+            local_processed=local_processed,
+            results=results,
+            errors=errors,
+        )
+    except Exception as exc:
+        msg = f"Pipeline fatal error: {exc}"
+        log.exception(msg)
+        errors.append(msg)
+
+    if not store.enabled:
+        _save_local_ledger(ledger_path, local_processed)
+
+    summary = {
+        "started_at": run_started,
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "processed_count": len(results),
+        "error_count": len(errors),
+        "errors": errors,
+        "results": results,
+    }
+    store.update_pipeline_run(
+        run_id,
+        {
+            "started_at": summary["started_at"],
+            "finished_at": summary["finished_at"],
+            "languages": list(languages),
+            "processed_count": len(results),
+            "error_count": len(errors),
+            "status": "partial_error" if errors and results else ("failed" if errors else "success"),
+            "details": {"errors": errors[:10]},
+        },
+    )
+    store.cleanup_old_data(retention_days=2)
+    return summary
+
+
+def _execute_cycle_languages(
+    *,
+    cfg: Settings,
+    store: SupabaseStore,
+    languages: tuple[str, ...],
+    limit: int,
+    publish: bool,
+    use_cached_json: bool,
+    post_size: tuple[int, int],
+    force: bool,
+    template_mode: str,
+    carousel: bool,
+    carousel_style: str,
+    local_processed: set[str],
+    results: list[dict[str, Any]],
+    errors: list[str],
+) -> None:
+    """Run scraping, AI generation, 9:16 rendering, and optional IG publishing per language."""
     with StudioRenderer() as renderer:
         for lang in languages:
             log.info("=== Starting cycle for language=%s ===", lang)
@@ -116,6 +194,7 @@ def run_cycle(
             )
 
             picked = 0
+            skipped = 0
             for idx, story in enumerate(stories):
                 if picked >= limit:
                     break
@@ -126,8 +205,10 @@ def run_cycle(
                     continue
                 if not force:
                     if store.enabled and store.is_story_processed(sid, lang):
+                        skipped += 1
                         continue
                     if not store.enabled and dedupe_key in local_processed:
+                        skipped += 1
                         continue
 
                 try:
@@ -318,31 +399,7 @@ def run_cycle(
                     msg = f"[{lang}] Story {sid} failed: {exc}"
                     log.error(msg)
                     errors.append(msg)
-
-    if not store.enabled:
-        _save_local_ledger(ledger_path, local_processed)
-
-    summary = {
-        "started_at": run_started,
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-        "processed_count": len(results),
-        "error_count": len(errors),
-        "errors": errors,
-        "results": results,
-    }
-    store.log_pipeline_run(
-        {
-            "started_at": summary["started_at"],
-            "finished_at": summary["finished_at"],
-            "languages": list(languages),
-            "processed_count": len(results),
-            "error_count": len(errors),
-            "status": "partial_error" if errors and results else ("failed" if errors else "success"),
-            "details": {"errors": errors[:10]},
-        }
-    )
-    store.cleanup_old_data(retention_days=2)
-    return summary
+            log.info("[%s] Cycle loop done: scraped=%d skipped=%d picked=%d", lang, len(stories), skipped, picked)
 
 
 def main() -> int:

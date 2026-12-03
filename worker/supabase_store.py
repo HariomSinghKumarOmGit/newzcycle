@@ -23,12 +23,18 @@ class SupabaseStore:
         self.bucket = settings.supabase_storage_bucket or "ig-media"
         self.enabled = bool(self.url and self.key)
 
+    def _is_opaque_api_key(self) -> bool:
+        return self.key.startswith("sb_publishable_") or self.key.startswith("sb_secret_")
+
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         h = {
             "apikey": self.key,
-            "Authorization": f"Bearer {self.key}",
             "Content-Type": "application/json",
         }
+        # Legacy service_role JWT keys require Authorization: Bearer <jwt>;
+        # modern opaque sb_secret_ keys must NOT be sent as a Bearer JWT.
+        if not self._is_opaque_api_key():
+            h["Authorization"] = f"Bearer {self.key}"
         if extra:
             h.update(extra)
         return h
@@ -74,13 +80,15 @@ class SupabaseStore:
             "scraped_at": story.get("scraped_at") or datetime.now(timezone.utc).isoformat(),
         }
         try:
-            requests.post(
+            resp = requests.post(
                 f"{self.url}/rest/v1/stories",
                 headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
                 params={"on_conflict": "story_id,language"},
                 json=payload,
                 timeout=10,
             )
+            if resp.status_code >= 400:
+                log.error("Supabase upsert_story HTTP %d: %s", resp.status_code, resp.text[:300])
         except Exception as exc:
             log.warning("Supabase upsert_story error: %s", exc)
 
@@ -91,10 +99,11 @@ class SupabaseStore:
         endpoint = f"{self.url}/storage/v1/object/{self.bucket}/{object_key}"
         headers = {
             "apikey": self.key,
-            "Authorization": f"Bearer {self.key}",
             "Content-Type": content_type,
             "x-upsert": "true",
         }
+        if not self._is_opaque_api_key():
+            headers["Authorization"] = f"Bearer {self.key}"
         resp = requests.post(endpoint, headers=headers, data=local_path.read_bytes(), timeout=60)
         if resp.status_code not in (200, 201):
             raise RuntimeError(f"Supabase storage upload failed ({resp.status_code}): {resp.text[:300]}")
@@ -104,12 +113,14 @@ class SupabaseStore:
         if not self.enabled or not object_keys:
             return
         try:
-            requests.delete(
+            resp = requests.delete(
                 f"{self.url}/storage/v1/object/{self.bucket}",
                 headers=self._headers(),
                 json={"prefixes": object_keys},
                 timeout=15,
             )
+            if resp.status_code >= 400:
+                log.error("Supabase storage cleanup HTTP %d: %s", resp.status_code, resp.text[:300])
         except Exception as exc:
             log.warning("Supabase storage cleanup failed: %s", exc)
 
@@ -117,15 +128,18 @@ class SupabaseStore:
         if not self.enabled:
             return
         try:
-            requests.post(
+            resp = requests.post(
                 f"{self.url}/rest/v1/generated_posts",
                 headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
                 params={"on_conflict": "story_id,language"},
                 json=record,
                 timeout=12,
             )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
         except Exception as exc:
-            log.warning("Supabase save_generated_post failed: %s", exc)
+            log.error("Supabase save_generated_post failed: %s", exc)
+            raise
 
     def get_ig_account(self, account_key: str) -> dict[str, Any] | None:
         if not self.enabled:
@@ -157,16 +171,76 @@ class SupabaseStore:
         except Exception as exc:
             log.warning("Supabase upsert_ig_account failed: %s", exc)
 
+    def start_pipeline_run(self, run_data: dict[str, Any]) -> str | None:
+        """Claim an active queued run or insert a fresh 'running' row and return its id."""
+        if not self.enabled:
+            return None
+        try:
+            # Reuse recent 'running' row created by /api/trigger when dispatching via GitHub Actions
+            recent_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+            check = requests.get(
+                f"{self.url}/rest/v1/pipeline_runs",
+                headers=self._headers(),
+                params={
+                    "status": "eq.running",
+                    "started_at": f"gte.{recent_cutoff}",
+                    "select": "id",
+                    "order": "started_at.desc",
+                    "limit": "1",
+                },
+                timeout=10,
+            )
+            if check.status_code == 200 and check.json():
+                existing_id = str(check.json()[0]["id"])
+                return existing_id
+
+            resp = requests.post(
+                f"{self.url}/rest/v1/pipeline_runs",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json=run_data,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("Supabase start_pipeline_run HTTP %d: %s", resp.status_code, resp.text[:300])
+                return None
+            rows = resp.json()
+            if isinstance(rows, list) and rows:
+                return str(rows[0].get("id") or "") or None
+        except Exception as exc:
+            log.warning("Supabase start_pipeline_run failed: %s", exc)
+        return None
+
+    def update_pipeline_run(self, run_id: str | None, run_data: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        if not run_id:
+            self.log_pipeline_run(run_data)
+            return
+        try:
+            resp = requests.patch(
+                f"{self.url}/rest/v1/pipeline_runs",
+                headers=self._headers({"Prefer": "return=minimal"}),
+                params={"id": f"eq.{run_id}"},
+                json=run_data,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("Supabase update_pipeline_run HTTP %d: %s", resp.status_code, resp.text[:300])
+        except Exception as exc:
+            log.warning("Supabase update_pipeline_run failed: %s", exc)
+
     def log_pipeline_run(self, run_data: dict[str, Any]) -> None:
         if not self.enabled:
             return
         try:
-            requests.post(
+            resp = requests.post(
                 f"{self.url}/rest/v1/pipeline_runs",
                 headers=self._headers({"Prefer": "return=minimal"}),
                 json=run_data,
                 timeout=10,
             )
+            if resp.status_code >= 400:
+                log.error("Supabase log_pipeline_run HTTP %d: %s", resp.status_code, resp.text[:300])
         except Exception as exc:
             log.warning("Supabase log_pipeline_run failed: %s", exc)
 

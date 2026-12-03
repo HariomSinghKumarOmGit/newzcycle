@@ -11,7 +11,10 @@ export async function GET(req: NextRequest) {
   const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
   if (workerUrl) {
     try {
-      const res = await fetch(`${workerUrl}/health`, { cache: "no-store" });
+      const res = await fetch(`${workerUrl}/health`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
       const data = await res.json().catch(() => null);
       return NextResponse.json({ ok: res.ok, dispatcher: "worker", worker_health: data });
     } catch (err) {
@@ -31,6 +34,7 @@ export async function GET(req: NextRequest) {
         `https://api.github.com/repos/${ghRepo}/actions/workflows/autopilot.yml/runs?per_page=1`,
         {
           cache: "no-store",
+          signal: AbortSignal.timeout(5000),
           headers: {
             Authorization: `Bearer ${ghToken}`,
             Accept: "application/vnd.github+json",
@@ -115,6 +119,7 @@ export async function POST(req: NextRequest) {
   if (workerUrl) {
     const res = await fetch(`${workerUrl}/run-cycle`, {
       method: "POST",
+      signal: AbortSignal.timeout(8000),
       headers: {
         "Content-Type": "application/json",
         ...(workerSecret ? { "X-Worker-Secret": workerSecret } : {}),
@@ -135,6 +140,7 @@ export async function POST(req: NextRequest) {
       `https://api.github.com/repos/${ghRepo}/actions/workflows/autopilot.yml/dispatches`,
       {
         method: "POST",
+        signal: AbortSignal.timeout(8000),
         headers: {
           Authorization: `Bearer ${ghToken}`,
           Accept: "application/vnd.github+json",
@@ -150,13 +156,17 @@ export async function POST(req: NextRequest) {
       const txt = await ghRes.text();
       return NextResponse.json({ error: `GitHub dispatch failed: ${txt}` }, { status: 502 });
     }
-    await auth.admin.from("pipeline_runs").insert({
-      languages,
-      processed_count: 0,
-      error_count: 0,
-      status: "running",
-      details: { dispatcher: "github_actions", template, publish },
-    });
+    try {
+      await auth.admin.from("pipeline_runs").insert({
+        languages,
+        processed_count: 0,
+        error_count: 0,
+        status: "running",
+        details: { dispatcher: "github_actions", template, publish },
+      });
+    } catch {
+      // Non-fatal if insert fails; GitHub Actions run is already dispatched
+    }
     return NextResponse.json({ ok: true, dispatcher: "github_actions", status: "dispatched" });
   }
 
