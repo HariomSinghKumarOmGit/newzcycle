@@ -14,27 +14,35 @@ load_dotenv(ROOT_DIR / "worker" / ".env")
 
 
 DEFAULT_EN_FEEDS = [
-    {"name": "Times of India", "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms"},
-    {"name": "Times of India World", "url": "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms"},
-    {"name": "Indian Express", "url": "https://indianexpress.com/section/india/feed/"},
-    {"name": "Indian Express World", "url": "https://indianexpress.com/section/world/feed/"},
-    {"name": "NDTV India", "url": "https://feeds.feedburner.com/ndtvnews-india-news"},
-    {"name": "NDTV World", "url": "https://feeds.feedburner.com/ndtvnews-world-news"},
-    {"name": "Hindustan Times", "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml"},
-    {"name": "News18 Politics", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/politics.xml"},
-    {"name": "Google News India EN", "url": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"},
+    {"name": "Times of India", "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms", "region": "india"},
+    {"name": "Times of India World", "url": "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms", "region": "global"},
+    {"name": "Indian Express", "url": "https://indianexpress.com/section/india/feed/", "region": "india"},
+    {"name": "Indian Express World", "url": "https://indianexpress.com/section/world/feed/", "region": "global"},
+    {"name": "NDTV India", "url": "https://feeds.feedburner.com/ndtvnews-india-news", "region": "india"},
+    {"name": "NDTV World", "url": "https://feeds.feedburner.com/ndtvnews-world-news", "region": "global"},
+    {"name": "Hindustan Times", "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml", "region": "india"},
+    {"name": "Hindustan Times World", "url": "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml", "region": "global"},
+    {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "region": "global"},
+    {"name": "News18 Politics", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/politics.xml", "region": "india"},
+    {"name": "Google News Nation EN", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=en-IN&gl=IN&ceid=IN:en", "region": "india"},
+    {"name": "Google News World EN", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en", "region": "global"},
+    {"name": "Google News India EN", "url": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "region": "mix"},
 ]
 
 DEFAULT_HI_FEEDS = [
-    {"name": "Aaj Tak", "url": "https://www.aajtak.in/rssfeeds/?id=home"},
-    {"name": "Amar Ujala UP", "url": "https://www.amarujala.com/rss/uttar-pradesh.xml"},
-    {"name": "Amar Ujala Delhi", "url": "https://www.amarujala.com/rss/delhi-ncr.xml"},
-    {"name": "Amar Ujala Haryana", "url": "https://www.amarujala.com/rss/haryana.xml"},
-    {"name": "Live Hindustan UP", "url": "https://api.livehindustan.com/feeds/rss/uttar-pradesh/rssfeed.xml"},
-    {"name": "Live Hindustan NCR", "url": "https://api.livehindustan.com/feeds/rss/ncr/rssfeed.xml"},
-    {"name": "Dainik Jagran", "url": "https://rss.jagran.com/rss/news/national.xml"},
-    {"name": "BBC Hindi", "url": "https://feeds.bbci.co.uk/hindi/rss.xml"},
-    {"name": "Google News India HI", "url": "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi"},
+    {"name": "Aaj Tak", "url": "https://www.aajtak.in/rssfeeds/?id=home", "region": "india"},
+    {"name": "Amar Ujala UP", "url": "https://www.amarujala.com/rss/uttar-pradesh.xml", "region": "india"},
+    {"name": "Amar Ujala Delhi", "url": "https://www.amarujala.com/rss/delhi-ncr.xml", "region": "india"},
+    {"name": "Amar Ujala Haryana", "url": "https://www.amarujala.com/rss/haryana.xml", "region": "india"},
+    {"name": "Amar Ujala World", "url": "https://www.amarujala.com/rss/world.xml", "region": "global"},
+    {"name": "Live Hindustan UP", "url": "https://api.livehindustan.com/feeds/rss/uttar-pradesh/rssfeed.xml", "region": "india"},
+    {"name": "Live Hindustan NCR", "url": "https://api.livehindustan.com/feeds/rss/ncr/rssfeed.xml", "region": "india"},
+    {"name": "Dainik Jagran", "url": "https://rss.jagran.com/rss/news/national.xml", "region": "india"},
+    {"name": "Dainik Jagran World", "url": "https://rss.jagran.com/rss/news/world.xml", "region": "global"},
+    {"name": "BBC Hindi", "url": "https://feeds.bbci.co.uk/hindi/rss.xml", "region": "mix"},
+    {"name": "Google News Nation HI", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=hi&gl=IN&ceid=IN:hi", "region": "india"},
+    {"name": "Google News World HI", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=hi&gl=IN&ceid=IN:hi", "region": "global"},
+    {"name": "Google News India HI", "url": "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi", "region": "mix"},
 ]
 
 

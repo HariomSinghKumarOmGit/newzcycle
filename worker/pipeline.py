@@ -15,9 +15,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from ai_director import (
-    download_image_as_data_uri,
+    _image_url_key,
     enrich_brief_for_edition,
-    generate_character_asset,
     generate_post_brief,
     resolve_two_distinct_images,
 )
@@ -30,7 +29,12 @@ from ig_publisher import (
     resolve_ig_credentials,
 )
 from music_and_reel import build_reel_mp4
-from news_extractor import enrich_story_from_web_sources, scrape_news_profile
+from news_extractor import (
+    _story_tokens,
+    classify_story_region,
+    enrich_story_from_web_sources,
+    scrape_news_profile,
+)
 from post_renderer import StudioRenderer, TEMPLATES
 from supabase_store import SupabaseStore
 
@@ -74,25 +78,34 @@ def _select_auto_template(
 
 
 def _normalize_title(title: str) -> str:
-    cleaned = re.sub(r"\s*[-|]\s*(?:Times of India|Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times).*$", "", title or "", flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*[-|]\s*(?:Times of India|Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times|Amar Ujala|Dainik Jagran|Live Hindustan|News18).*$", "", title or "", flags=re.IGNORECASE)
     return re.sub(r"[^a-z0-9\u0900-\u097f\s]+", " ", cleaned.lower()).strip()
+
+
+def _normalize_url(url: str | None) -> str:
+    s = str(url or "").strip()
+    if not s:
+        return ""
+    return s.split("?", 1)[0].split("#", 1)[0].rstrip("/").lower()
 
 
 def _is_duplicate_title(title: str, seen_titles: list[str]) -> bool:
     norm = _normalize_title(title)
     if not norm:
         return False
-    tokens = set(norm.split())
+    tokens = _story_tokens(norm) or set(norm.split())
     for prev in seen_titles:
         pnorm = _normalize_title(prev)
         if not pnorm:
             continue
         if norm == pnorm:
             return True
-        ptokens = set(pnorm.split())
+        ptokens = _story_tokens(pnorm) or set(pnorm.split())
         if tokens and ptokens:
-            overlap = len(tokens & ptokens) / max(len(tokens | ptokens), 1)
-            if overlap >= 0.72:
+            shared = len(tokens & ptokens)
+            union = len(tokens | ptokens)
+            min_len = min(len(tokens), len(ptokens))
+            if (shared / max(union, 1)) >= 0.38 or shared >= 4 or (shared >= 3 and (shared / max(min_len, 1)) >= 0.55):
                 return True
     return False
 
@@ -141,6 +154,9 @@ def _load_automation_state(cfg: Settings, store: SupabaseStore) -> dict[str, Any
         "last_run_at": "",
         "last_run_status": "",
         "last_scheduled_slot": "",
+        "last_region": {},
+        "recent_stories": {"en": [], "hi": []},
+        "recent_images": {"en": [], "hi": []},
     }
     local_path = cfg.output_dir / ".automation_state.json"
     local_state: dict[str, Any] = {}
@@ -153,8 +169,9 @@ def _load_automation_state(cfg: Settings, store: SupabaseStore) -> dict[str, Any
             pass
     remote_state = store.get_automation_state() if store.enabled else {}
     merged = {**default_state, **local_state, **remote_state}
-    if not isinstance(merged.get("last_morning_date"), dict):
-        merged["last_morning_date"] = {}
+    for key in ("last_morning_date", "last_region", "recent_stories", "recent_images"):
+        if not isinstance(merged.get(key), dict):
+            merged[key] = {}
     return merged
 
 
@@ -366,6 +383,90 @@ def run_cycle(
     return summary
 
 
+def _build_region_targets(limit: int, lang: str, state: dict[str, Any]) -> list[str]:
+    """Guarantee 1 Global + 1 India per hour when limit >= 2; alternate when limit == 1."""
+    if limit <= 1:
+        last_reg = str((state.get("last_region") or {}).get(lang) or "")
+        return ["india" if last_reg == "global" else "global"]
+    return ["global" if i % 2 == 0 else "india" for i in range(limit)]
+
+
+def _merge_used_images(
+    lang: str,
+    state: dict[str, Any],
+    store: SupabaseStore,
+    cycle_used_images: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    fps: list[dict[str, str]] = []
+    seen_keys: set[str] = set()
+    for item in [
+        *((state.get("recent_images") or {}).get(lang) or []),
+        *cycle_used_images,
+    ]:
+        if isinstance(item, dict):
+            uk = str(item.get("url_key") or "")
+            fps.append(
+                {
+                    "url_key": uk,
+                    "sha256": str(item.get("sha256") or ""),
+                    "dhash": str(item.get("dhash") or ""),
+                }
+            )
+            if uk:
+                seen_keys.add(uk)
+    if store.enabled:
+        for raw_url in store.get_recent_used_image_urls(lang, limit=120):
+            uk = _image_url_key(raw_url)
+            if uk and uk not in seen_keys:
+                seen_keys.add(uk)
+                fps.append({"url_key": uk, "sha256": "", "dhash": ""})
+    return fps
+
+
+def _record_story_history(
+    *,
+    lang: str,
+    sid: str,
+    story_title: str,
+    story_url: str,
+    region: str,
+    resolved_meta: list[dict[str, str]],
+    state: dict[str, Any],
+    seen_titles: list[str],
+    seen_urls: set[str],
+    seen_story_ids: set[str],
+    local_titles: dict[str, list[str]],
+    cycle_used_images: list[dict[str, str]],
+) -> None:
+    if sid:
+        seen_story_ids.add(sid)
+    norm_u = _normalize_url(story_url)
+    if norm_u:
+        seen_urls.add(norm_u)
+    if story_title:
+        seen_titles.append(story_title)
+        local_titles.setdefault(lang, []).append(story_title)
+
+    recent_st = state.setdefault("recent_stories", {}).setdefault(lang, [])
+    recent_st.append(
+        {
+            "story_id": sid,
+            "title": story_title,
+            "url": norm_u,
+            "region": region,
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+    )
+    state["recent_stories"][lang] = recent_st[-150:]
+
+    recent_im = state.setdefault("recent_images", {}).setdefault(lang, [])
+    for fp in resolved_meta:
+        recent_im.append(fp)
+        cycle_used_images.append(fp)
+    state["recent_images"][lang] = recent_im[-200:]
+    state.setdefault("last_region", {})[lang] = region
+
+
 def _execute_cycle_languages(
     *,
     cfg: Settings,
@@ -388,6 +489,8 @@ def _execute_cycle_languages(
 ) -> None:
     """Run scraping, AI generation, 9:16 rendering, and optional IG publishing per language."""
     today_str = now_local.strftime("%Y-%m-%d")
+    cycle_used_images: list[dict[str, str]] = []
+
     with StudioRenderer() as renderer:
         for lang in languages:
             log.info("=== Starting cycle for language=%s ===", lang)
@@ -397,10 +500,11 @@ def _execute_cycle_languages(
                     stories = json.loads(cached_json.read_text(encoding="utf-8"))
                     for st in stories:
                         st["language"] = lang
+                        st.setdefault("region", classify_story_region(st.get("title", ""), st.get("summary", "")))
                     from news_extractor import enrich_story_images
                     enrich_story_images(stories, max_fetch=min(12, len(stories)))
                 else:
-                    stories = scrape_news_profile(language=lang, top_count=20)
+                    stories = scrape_news_profile(language=lang, top_count=30)
                     cfg.extracted_dir.mkdir(parents=True, exist_ok=True)
                     (cfg.extracted_dir / f"news_{lang}_latest.json").write_text(
                         json.dumps(stories, indent=2, ensure_ascii=False),
@@ -426,262 +530,336 @@ def _execute_cycle_languages(
             )
 
             seen_titles: list[str] = list(local_titles.get(lang, []))
+            seen_urls: set[str] = set()
+            seen_story_ids: set[str] = set()
+            for prev_row in (state.get("recent_stories") or {}).get(lang) or []:
+                if isinstance(prev_row, dict):
+                    if prev_row.get("title"):
+                        seen_titles.append(str(prev_row["title"]))
+                    if prev_row.get("url"):
+                        seen_urls.add(_normalize_url(str(prev_row["url"])))
+                    if prev_row.get("story_id"):
+                        seen_story_ids.add(str(prev_row["story_id"]))
             if store.enabled:
-                seen_titles.extend(store.get_recent_post_titles(lang, limit=80))
+                seen_titles.extend(store.get_recent_post_titles(lang, limit=120))
 
+            target_regions = _build_region_targets(limit, lang, state)
+            attempted_ids: set[str] = set()
+            picked_ids: set[str] = set()
             picked = 0
             skipped = 0
-            for idx, story in enumerate(stories):
-                if picked >= limit:
-                    break
 
-                sid = str(story.get("story_id") or "")
-                story_title = str(story.get("title") or "")
-                dedupe_key = f"{lang}:{sid}"
-                if not sid:
+            for slot_idx, target_region in enumerate(target_regions):
+                # Partition eligible stories into target region first, fallback region second
+                preferred_pool: list[tuple[int, dict[str, Any]]] = []
+                fallback_pool: list[tuple[int, dict[str, Any]]] = []
+                for idx, st in enumerate(stories):
+                    sid = str(st.get("story_id") or "")
+                    if not sid or sid in attempted_ids or sid in picked_ids:
+                        continue
+                    story_title = str(st.get("title") or "")
+                    story_url = _normalize_url(st.get("url"))
+                    dedupe_key = f"{lang}:{sid}"
+                    if not force:
+                        if sid in seen_story_ids or (story_url and story_url in seen_urls):
+                            skipped += 1
+                            continue
+                        if store.enabled and store.is_story_processed(sid, lang):
+                            skipped += 1
+                            continue
+                        if not store.enabled and dedupe_key in local_processed:
+                            skipped += 1
+                            continue
+                        if _is_duplicate_title(story_title, seen_titles):
+                            log.info("[%s] Skipping duplicate news headline: %s", lang, story_title[:80])
+                            skipped += 1
+                            continue
+                    if st.get("region") == target_region:
+                        preferred_pool.append((idx, st))
+                    else:
+                        fallback_pool.append((idx, st))
+
+                # Fresh stories (<= 48h) before older stories inside each bucket
+                preferred_pool.sort(key=lambda pair: (float(pair[1].get("hours_old", 6.0)) > 48.0, pair[0]))
+                fallback_pool.sort(key=lambda pair: (float(pair[1].get("hours_old", 6.0)) > 48.0, pair[0]))
+                ordered_candidates = [*preferred_pool, *fallback_pool]
+                if not ordered_candidates:
+                    log.warning("[%s] No non-duplicate stories left for slot %d (%s)", lang, slot_idx + 1, target_region)
                     continue
-                if not force:
-                    if store.enabled and store.is_story_processed(sid, lang):
-                        skipped += 1
-                        continue
-                    if not store.enabled and dedupe_key in local_processed:
-                        skipped += 1
-                        continue
-                    if _is_duplicate_title(story_title, seen_titles):
-                        log.info("[%s] Skipping duplicate news headline: %s", lang, story_title[:80])
-                        skipped += 1
-                        continue
 
-                try:
-                    tpl_override = (
-                        template_mode
-                        if template_mode in TEMPLATES
-                        else _select_auto_template(picked, lang, now_local, cfg, state)
-                    )
-                    shayari_idx = int(state.get("shayari_index", 0))
-                    music_idx = int(state.get("music_index", 0))
+                slot_done = False
+                slot_attempts = 0
+                for idx, story in ordered_candidates:
+                    if slot_attempts >= 6:
+                        break
+                    slot_attempts += 1
+                    sid = str(story.get("story_id") or "")
+                    story_title = str(story.get("title") or "")
+                    dedupe_key = f"{lang}:{sid}"
+                    attempted_ids.add(sid)
 
-                    enrich_story_from_web_sources(story, language=lang, max_sources=5)
-                    store.upsert_story(story)
-                    brief = generate_post_brief(story, language=lang, settings=cfg)
-                    brief = enrich_brief_for_edition(
-                        brief,
-                        story,
-                        stories,
-                        language=lang,
-                        cycle_index=idx + picked,
-                        shayari_index=shayari_idx,
-                        data_dir=cfg.data_dir,
-                    )
-                    if tpl_override == "morning_zennews" and brief.get("shayari_text"):
-                        sh_line = f"{brief.get('shayari_label', 'SHAYARI')}: {brief['shayari_text']}"
-                        if sh_line not in str(brief.get("caption") or ""):
-                            brief["caption"] = f"{brief['caption']}\n\n{sh_line}".strip()
-
-                    char_uri, char_provider = generate_character_asset(
-                        story,
-                        brief,
-                        cfg,
-                        cache_dir=cfg.assets_dir / "characters",
-                    )
-                    news_photo_uri, second_photo_uri = resolve_two_distinct_images(
-                        story,
-                        brief,
-                        stories,
-                        char_uri=char_uri,
-                    )
-
-                    is_carousel = carousel or template_mode in (
-                        "carousel",
-                        "style1_carousel",
-                        "style2_carousel",
-                        "magazine_carousel",
-                        "classic_carousel",
-                    )
-                    if template_mode == "style1_carousel":
-                        c_style = "style1"
-                    elif template_mode == "style2_carousel":
-                        c_style = "style2"
-                    elif template_mode == "classic_carousel":
-                        c_style = "classic"
-                    elif template_mode == "magazine_carousel":
-                        c_style = "magazine"
-                    else:
-                        c_style = carousel_style
-
-                    if is_carousel:
-                        carousel_slides = renderer.render_carousel_assets(
-                            story=story,
-                            brief=brief,
-                            news_photo_uri=news_photo_uri,
-                            character_uri=char_uri,
-                            out_dir=cfg.output_dir / lang,
-                            settings=cfg,
-                            second_photo_uri=second_photo_uri,
-                            cycle_index=idx + picked,
-                            slide_size=post_size,
-                            style=c_style,
+                    try:
+                        tpl_override = (
+                            template_mode
+                            if template_mode in TEMPLATES
+                            else _select_auto_template(picked, lang, now_local, cfg, state)
                         )
-                        render_out = {
-                            "template": f"carousel_{c_style}",
-                            "post_png": carousel_slides[0],
-                            "reel_frame_png": carousel_slides[0],
-                            "carousel_slides": carousel_slides,
-                        }
-                    else:
-                        render_out = renderer.render_story_assets(
-                            story=story,
-                            brief=brief,
-                            news_photo_uri=news_photo_uri,
-                            character_uri=char_uri,
+                        is_carousel = carousel or template_mode in (
+                            "carousel",
+                            "style1_carousel",
+                            "style2_carousel",
+                            "magazine_carousel",
+                            "classic_carousel",
+                        )
+                        needs_two_photos = is_carousel or tpl_override in ("morning_zennews", "regular_news")
+
+                        shayari_idx = int(state.get("shayari_index", 0))
+                        music_idx = int(state.get("music_index", 0))
+
+                        enrich_story_from_web_sources(story, language=lang, max_sources=5)
+                        brief = generate_post_brief(story, language=lang, settings=cfg)
+                        brief = enrich_brief_for_edition(
+                            brief,
+                            story,
+                            stories,
+                            language=lang,
                             cycle_index=idx + picked,
-                            out_dir=cfg.output_dir / lang,
-                            settings=cfg,
-                            post_size=post_size,
-                            template_override=tpl_override,
-                            second_photo_uri=second_photo_uri,
+                            shayari_index=shayari_idx,
+                            data_dir=cfg.data_dir,
+                            exclude_story_ids=picked_ids | attempted_ids,
+                        )
+                        if tpl_override == "morning_zennews" and brief.get("shayari_text"):
+                            sh_line = f"{brief.get('shayari_label', 'SHAYARI')}: {brief['shayari_text']}"
+                            if sh_line not in str(brief.get("caption") or ""):
+                                brief["caption"] = f"{brief['caption']}\n\n{sh_line}".strip()
+
+                        char_uri = ""
+                        char_provider = "extracted-web-images"
+                        used_fps = _merge_used_images(lang, state, store, cycle_used_images)
+                        resolved_meta: list[dict[str, str]] = []
+                        news_photo_uri, second_photo_uri = resolve_two_distinct_images(
+                            story,
+                            brief,
+                            stories,
+                            char_uri=char_uri,
+                            used_fingerprints=used_fps,
+                            prefer_companion_for_second=(tpl_override == "morning_zennews"),
+                            language=lang,
+                            resolved_meta=resolved_meta,
                         )
 
-                    caption_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_caption.txt"
-                    caption_path.write_text(
-                        (
-                            f"TEMPLATE: {render_out['template']} | PILLAR: {brief['pillar']} | AI: {brief.get('ai_provider', '')}\n"
-                            f"SOURCE: {story.get('primary_source', '')} | SCORE: {story.get('psychology_score', '')}\n"
-                            f"HEADLINE: {brief['headline_top']} // {brief['headline_highlight']}\n"
-                            f"SUBHEADLINE: {brief['subheadline']}\n"
-                            f"DEBATE CTA: {brief['debate_cta']}\n"
-                            f"{'-' * 60}\n"
-                            f"{brief['caption']}\n"
-                        ),
-                        encoding="utf-8",
-                    )
+                        if not news_photo_uri:
+                            log.warning("[%s] Skipping %s (%s): no real non-repeated photo found", lang, sid, story_title[:55])
+                            continue
+                        if needs_two_photos and not second_photo_uri and slot_attempts < 4 and len(ordered_candidates) > slot_attempts:
+                            log.info("[%s] Retrying next story for %s: only 1 distinct real photo found for %s", lang, target_region, sid)
+                            continue
 
-                    reel_mp4_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_reel.mp4"
-                    reel_info = build_reel_mp4(
-                        frame_png=render_out["reel_frame_png"],
-                        music_dir=cfg.music_dir,
-                        out_mp4=reel_mp4_path,
-                        pillar=brief["pillar"],
-                        cycle_index=music_idx,
-                        duration_seconds=cfg.reel_duration_seconds,
-                    )
-                    state["music_index"] = music_idx + 1
+                        store.upsert_story(story)
 
-                    post_public_url = ""
-                    reel_public_url = ""
-                    carousel_public_urls: list[str] = []
-                    temp_keys: list[str] = []
-                    if store.enabled:
-                        if is_carousel:
-                            for s_idx, s_path in enumerate(render_out["carousel_slides"], start=1):
-                                c_key = f"posts/{lang}/{sid}_carousel_{s_idx:02d}.png"
-                                carousel_public_urls.append(store.upload_media(s_path, c_key, "image/png"))
-                                temp_keys.append(c_key)
-                            post_public_url = carousel_public_urls[0] if carousel_public_urls else ""
+                        if template_mode == "style1_carousel":
+                            c_style = "style1"
+                        elif template_mode == "style2_carousel":
+                            c_style = "style2"
+                        elif template_mode == "classic_carousel":
+                            c_style = "classic"
+                        elif template_mode == "magazine_carousel":
+                            c_style = "magazine"
                         else:
-                            post_key = f"posts/{lang}/{sid}_{render_out['template']}.png"
-                            post_public_url = store.upload_media(render_out["post_png"], post_key, "image/png")
-                            temp_keys.append(post_key)
-                        reel_key = f"reels/{lang}/{sid}_{render_out['template']}.mp4"
-                        reel_public_url = store.upload_media(reel_info["reel_mp4"], reel_key, "video/mp4")
-                        temp_keys.append(reel_key)
+                            c_style = carousel_style
 
-                    ig_post_id = ""
-                    ig_reel_id = ""
-                    status = "generated"
-                    can_publish = bool(
-                        publish
-                        and ig_creds.get("ig_user_id")
-                        and ig_token
-                        and ig_creds.get("auto_publish", True)
-                    )
-
-                    if can_publish:
-                        if not store.enabled:
-                            raise RuntimeError(
-                                "Cannot publish to Instagram: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
-                                "are required to host temporary public media URLs."
+                        if is_carousel:
+                            carousel_slides = renderer.render_carousel_assets(
+                                story=story,
+                                brief=brief,
+                                news_photo_uri=news_photo_uri,
+                                character_uri=char_uri,
+                                out_dir=cfg.output_dir / lang,
+                                settings=cfg,
+                                second_photo_uri=second_photo_uri,
+                                cycle_index=idx + picked,
+                                slide_size=post_size,
+                                style=c_style,
                             )
-                        if cfg.publish_mode in ("post", "reel_and_post"):
-                            if is_carousel and len(carousel_public_urls) >= 2:
-                                ig_post_id = publish_carousel_post(
+                            render_out = {
+                                "template": f"carousel_{c_style}",
+                                "post_png": carousel_slides[0],
+                                "reel_frame_png": carousel_slides[0],
+                                "carousel_slides": carousel_slides,
+                            }
+                        else:
+                            render_out = renderer.render_story_assets(
+                                story=story,
+                                brief=brief,
+                                news_photo_uri=news_photo_uri,
+                                character_uri=char_uri,
+                                cycle_index=idx + picked,
+                                out_dir=cfg.output_dir / lang,
+                                settings=cfg,
+                                post_size=post_size,
+                                template_override=tpl_override,
+                                second_photo_uri=second_photo_uri,
+                            )
+
+                        caption_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_caption.txt"
+                        caption_path.write_text(
+                            (
+                                f"TEMPLATE: {render_out['template']} | REGION: {story.get('region', 'india')} | PILLAR: {brief['pillar']} | AI: {brief.get('ai_provider', '')}\n"
+                                f"SOURCE: {story.get('primary_source', '')} | SCORE: {story.get('psychology_score', '')}\n"
+                                f"HEADLINE: {brief['headline_top']} // {brief['headline_highlight']}\n"
+                                f"SUBHEADLINE: {brief['subheadline']}\n"
+                                f"DEBATE CTA: {brief['debate_cta']}\n"
+                                f"{'-' * 60}\n"
+                                f"{brief['caption']}\n"
+                            ),
+                            encoding="utf-8",
+                        )
+
+                        reel_mp4_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_reel.mp4"
+                        reel_info = build_reel_mp4(
+                            frame_png=render_out["reel_frame_png"],
+                            music_dir=cfg.music_dir,
+                            out_mp4=reel_mp4_path,
+                            pillar=brief["pillar"],
+                            cycle_index=music_idx,
+                            duration_seconds=cfg.reel_duration_seconds,
+                        )
+                        state["music_index"] = music_idx + 1
+
+                        post_public_url = ""
+                        reel_public_url = ""
+                        carousel_public_urls: list[str] = []
+                        temp_keys: list[str] = []
+                        if store.enabled:
+                            if is_carousel:
+                                for s_idx, s_path in enumerate(render_out["carousel_slides"], start=1):
+                                    c_key = f"posts/{lang}/{sid}_carousel_{s_idx:02d}.png"
+                                    carousel_public_urls.append(store.upload_media(s_path, c_key, "image/png"))
+                                    temp_keys.append(c_key)
+                                post_public_url = carousel_public_urls[0] if carousel_public_urls else ""
+                            else:
+                                post_key = f"posts/{lang}/{sid}_{render_out['template']}.png"
+                                post_public_url = store.upload_media(render_out["post_png"], post_key, "image/png")
+                                temp_keys.append(post_key)
+                            reel_key = f"reels/{lang}/{sid}_{render_out['template']}.mp4"
+                            reel_public_url = store.upload_media(reel_info["reel_mp4"], reel_key, "video/mp4")
+                            temp_keys.append(reel_key)
+
+                        ig_post_id = ""
+                        ig_reel_id = ""
+                        status = "generated"
+                        can_publish = bool(
+                            publish
+                            and ig_creds.get("ig_user_id")
+                            and ig_token
+                            and ig_creds.get("auto_publish", True)
+                        )
+
+                        if can_publish:
+                            if not store.enabled:
+                                raise RuntimeError(
+                                    "Cannot publish to Instagram: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
+                                    "are required to host temporary public media URLs."
+                                )
+                            if cfg.publish_mode in ("post", "reel_and_post"):
+                                if is_carousel and len(carousel_public_urls) >= 2:
+                                    ig_post_id = publish_carousel_post(
+                                        ig_creds["ig_user_id"],
+                                        ig_token,
+                                        carousel_public_urls,
+                                        brief["caption"],
+                                    )
+                                elif post_public_url:
+                                    ig_post_id = publish_image_post(
+                                        ig_creds["ig_user_id"],
+                                        ig_token,
+                                        post_public_url,
+                                        brief["caption"],
+                                    )
+                            if cfg.publish_mode in ("reel", "reel_and_post") and reel_public_url:
+                                ig_reel_id = publish_reel(
                                     ig_creds["ig_user_id"],
                                     ig_token,
-                                    carousel_public_urls,
+                                    reel_public_url,
                                     brief["caption"],
+                                    audio_name=f"{cfg.brand_name} • {reel_info['music_track']}",
+                                    share_to_feed=True,
                                 )
-                            elif post_public_url:
-                                ig_post_id = publish_image_post(
-                                    ig_creds["ig_user_id"],
-                                    ig_token,
-                                    post_public_url,
-                                    brief["caption"],
-                                )
-                        if cfg.publish_mode in ("reel", "reel_and_post") and reel_public_url:
-                            ig_reel_id = publish_reel(
-                                ig_creds["ig_user_id"],
-                                ig_token,
-                                reel_public_url,
-                                brief["caption"],
-                                audio_name=f"{cfg.brand_name} • {reel_info['music_track']}",
-                                share_to_feed=True,
-                            )
-                        if not (ig_post_id or ig_reel_id):
-                            raise RuntimeError("Instagram Graph API publish produced no media ID")
-                        status = "published"
-                        if cfg.cleanup_storage_after_publish and temp_keys:
-                            store.delete_media(temp_keys)
-                            post_public_url = ""
-                            reel_public_url = ""
+                            if not (ig_post_id or ig_reel_id):
+                                raise RuntimeError("Instagram Graph API publish produced no media ID")
+                            status = "published"
+                            if cfg.cleanup_storage_after_publish and temp_keys:
+                                store.delete_media(temp_keys)
+                                post_public_url = ""
+                                reel_public_url = ""
 
-                    record = {
-                        "story_id": sid,
-                        "language": lang,
-                        "template_name": render_out["template"],
-                        "pillar": brief["pillar"],
-                        "kicker": brief["kicker"],
-                        "headline_top": brief["headline_top"],
-                        "headline_highlight": brief["headline_highlight"],
-                        "subheadline": brief["subheadline"],
-                        "debate_cta": brief["debate_cta"],
-                        "caption": brief["caption"],
-                        "ai_provider": brief.get("ai_provider", ""),
-                        "character_provider": char_provider,
-                        "source_image_url": story.get("image_url", ""),
-                        "music_track": reel_info["music_track"],
-                        "post_image_url": post_public_url or str(render_out["post_png"]),
-                        "reel_video_url": reel_public_url or str(reel_info["reel_mp4"]),
-                        "ig_post_media_id": ig_post_id,
-                        "ig_reel_media_id": ig_reel_id,
-                        "status": status,
-                        "published_at": datetime.now(timezone.utc).isoformat() if status == "published" else None,
-                    }
-                    store.save_generated_post(record)
-                    if not can_publish or status == "published":
-                        local_processed.add(dedupe_key)
-                    if story_title:
-                        seen_titles.append(story_title)
-                        local_titles.setdefault(lang, []).append(story_title)
-                    if render_out["template"] == "morning_zennews":
-                        state.setdefault("last_morning_date", {})[lang] = today_str
-                        if state.get("last_shayari_advance_date") != today_str:
-                            state["last_shayari_advance_date"] = today_str
-                            state["shayari_index"] = shayari_idx + 1
-                    results.append(record)
-                    picked += 1
-                    log.info(
-                        "[%s] Processed %s (%s, char=%s, music=%s, status=%s)",
-                        lang,
-                        sid,
-                        render_out["template"],
-                        char_provider,
-                        reel_info["music_track"],
-                        status,
-                    )
-                except Exception as exc:
-                    msg = f"[{lang}] Story {sid} failed: {exc}"
-                    log.error(msg)
-                    errors.append(msg)
+                        record = {
+                            "story_id": sid,
+                            "language": lang,
+                            "template_name": render_out["template"],
+                            "pillar": brief["pillar"],
+                            "kicker": brief["kicker"],
+                            "headline_top": brief["headline_top"],
+                            "headline_highlight": brief["headline_highlight"],
+                            "subheadline": brief["subheadline"],
+                            "debate_cta": brief["debate_cta"],
+                            "caption": brief["caption"],
+                            "ai_provider": brief.get("ai_provider", ""),
+                            "character_provider": char_provider,
+                            "source_image_url": story.get("image_url", ""),
+                            "music_track": reel_info["music_track"],
+                            "post_image_url": post_public_url or str(render_out["post_png"]),
+                            "reel_video_url": reel_public_url or str(reel_info["reel_mp4"]),
+                            "ig_post_media_id": ig_post_id,
+                            "ig_reel_media_id": ig_reel_id,
+                            "status": status,
+                            "published_at": datetime.now(timezone.utc).isoformat() if status == "published" else None,
+                        }
+                        store.save_generated_post(record)
+                        if not can_publish or status == "published":
+                            local_processed.add(dedupe_key)
+                        _record_story_history(
+                            lang=lang,
+                            sid=sid,
+                            story_title=story_title,
+                            story_url=str(story.get("url") or ""),
+                            region=str(story.get("region") or target_region),
+                            resolved_meta=resolved_meta,
+                            state=state,
+                            seen_titles=seen_titles,
+                            seen_urls=seen_urls,
+                            seen_story_ids=seen_story_ids,
+                            local_titles=local_titles,
+                            cycle_used_images=cycle_used_images,
+                        )
+                        picked_ids.add(sid)
+                        if render_out["template"] == "morning_zennews":
+                            state.setdefault("last_morning_date", {})[lang] = today_str
+                            if state.get("last_shayari_advance_date") != today_str:
+                                state["last_shayari_advance_date"] = today_str
+                                state["shayari_index"] = shayari_idx + 1
+                        results.append(record)
+                        picked += 1
+                        slot_done = True
+                        log.info(
+                            "[%s] Processed %s (region=%s, tpl=%s, photos=%d, music=%s, status=%s)",
+                            lang,
+                            sid,
+                            story.get("region", target_region),
+                            render_out["template"],
+                            len(resolved_meta),
+                            reel_info["music_track"],
+                            status,
+                        )
+                        break
+                    except Exception as exc:
+                        msg = f"[{lang}] Story {sid} failed: {exc}"
+                        log.error(msg)
+                        errors.append(msg)
+
+                if not slot_done:
+                    log.warning("[%s] Could not fill slot %d (%s)", lang, slot_idx + 1, target_region)
+
             log.info("[%s] Cycle loop done: scraped=%d skipped=%d picked=%d", lang, len(stories), skipped, picked)
 
 

@@ -826,7 +826,8 @@ def build_post_html(
     language = str(story.get("language") or "en")
     pillar = str(brief.get("pillar") or "politics")
     is_hi = language == "hi"
-    hero_photo = news_photo_uri or ("" if character_uri.startswith("data:image/svg+xml") else character_uri)
+    del character_uri  # Only use real extracted/searched photos, never dummy AI/SVG images
+    hero_photo = news_photo_uri
 
     ctx: dict[str, Any] = {
         "lang": language,

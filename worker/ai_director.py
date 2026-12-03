@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import re
@@ -26,6 +27,7 @@ from typing import Any
 from urllib.parse import quote
 
 import requests
+from PIL import Image
 
 from config import Settings
 
@@ -167,6 +169,7 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
         '  "quote_handle": "@handle • short role in target language",\n'
         '  "debate_cta": "Short sharp comment question under 10 words in target language",\n'
         '  "caption": "2-3 sentence engaging Instagram caption in target language + 5 relevant hashtags",\n'
+        '  "image_search_keywords": ["3-5 word English search query naming key person/place/topic for real news photo", "alternative 3-5 word English search query for second distinct photo"],\n'
         '  "character_prompt": "Detailed 1-sentence English image prompt for a stylized editorial dark-studio foreground character or symbolic illustration matching this story (dramatic rim lighting, solid pitch black background #07090e, magazine illustration style, no text)"\n'
         "}\n"
     )
@@ -383,6 +386,8 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
         "ultra clean modern editorial magazine art, dark obsidian background #07090e, high contrast, no text, no watermark"
     )
 
+    from news_extractor import extract_search_keywords
+
     return {
         "pillar": pillar,
         "kicker": kicker,
@@ -396,6 +401,7 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
         "quote_handle": quote_handle,
         "debate_cta": debate_cta,
         "caption": caption,
+        "image_search_keywords": [extract_search_keywords(clean, max_words=5)],
         "character_prompt": char_prompt,
         "ai_provider": "editorial-fallback",
     }
@@ -447,11 +453,15 @@ def enrich_brief_for_edition(
     cycle_index: int = 0,
     shayari_index: int | None = None,
     data_dir: Path | None = None,
+    exclude_story_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Attach companion story, 1-line international brief, and famous Indian Shayari."""
     out = dict(brief)
     cur_id = str(story.get("story_id") or "")
-    others = [s for s in stories_pool if str(s.get("story_id") or "") != cur_id]
+    excluded = (exclude_story_ids or set()) | {cur_id}
+    others = [s for s in stories_pool if str(s.get("story_id") or "") not in excluded]
+    if not others:
+        others = [s for s in stories_pool if str(s.get("story_id") or "") != cur_id]
 
     if others:
         companion = others[cycle_index % len(others)]
@@ -476,16 +486,23 @@ def enrich_brief_for_edition(
             ),
         )
         out.setdefault("second_image_url", str(companion.get("image_url") or ""))
+        out.setdefault("second_story_title", str(companion.get("title") or ""))
     else:
         out.setdefault("second_headline", out.get("headline_highlight") or out.get("headline_top"))
         out.setdefault("second_subheadline", out.get("kicker"))
         out.setdefault("second_body_1", out.get("subheadline"))
         out.setdefault("second_body_2", out.get("debate_cta"))
-        out.setdefault("second_image_url", str(story.get("image_url") or ""))
+        out.setdefault("second_image_url", "")
 
     # Pick a global story from the pool for the 1-line International slot
     global_story = next(
-        (s for s in others if detect_pillar(s) == "global" or "world" in str(s.get("primary_source", "")).lower()),
+        (
+            s
+            for s in others
+            if s.get("region") == "global"
+            or detect_pillar(s) == "global"
+            or "world" in str(s.get("primary_source", "")).lower()
+        ),
         None,
     )
     if global_story:
@@ -527,41 +544,109 @@ def generate_post_brief(story: dict[str, Any], language: str, settings: Settings
     return merged
 
 
-def download_image_as_data_uri(url: str, timeout: float = 12.0) -> str:
-    """Download remote news photo so Playwright renders cleanly with zero CORS/hotlink issues."""
+def _image_url_key(url: str) -> str:
+    base = str(url or "").split("?", 1)[0].rstrip("/").lower()
+    return re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", base)
+
+
+def _compute_dhash(img: Image.Image) -> str:
+    gray = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+    pixels = list(gray.getdata())
+    bits = 0
+    for row in range(8):
+        offset = row * 9
+        for col in range(8):
+            bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
+    return f"{bits:016x}"
+
+
+def _dhash_distance(h1: str, h2: str) -> int:
+    if not h1 or not h2 or len(h1) != len(h2):
+        return 64
+    try:
+        return (int(h1, 16) ^ int(h2, 16)).bit_count()
+    except ValueError:
+        return 64
+
+
+def _is_image_fingerprint_duplicate(
+    cand: dict[str, str],
+    used_fingerprints: list[dict[str, str]],
+) -> bool:
+    c_url = cand.get("url_key") or ""
+    c_sha = cand.get("sha256") or ""
+    c_dhash = cand.get("dhash") or ""
+    for prev in used_fingerprints:
+        if c_url and prev.get("url_key") and c_url == prev["url_key"]:
+            return True
+        if c_sha and prev.get("sha256") and c_sha == prev["sha256"]:
+            return True
+        if c_dhash and prev.get("dhash") and _dhash_distance(c_dhash, prev["dhash"]) <= 6:
+            return True
+    return False
+
+
+def download_validated_image(url: str, timeout: float = 12.0) -> dict[str, str] | None:
+    """Download remote news photo, validate dimensions/aspect via Pillow, and compute hashes."""
     if not url:
-        return ""
+        return None
     header_variants = (
         {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-            "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
+            "Accept": "image/webp,image/png,image/jpeg,*/*;q=0.8",
             "Referer": url,
         },
         {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-            "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
+            "Accept": "image/webp,image/png,image/jpeg,*/*;q=0.8",
         },
     )
     for hdrs in header_variants:
         try:
             resp = requests.get(url, headers=hdrs, timeout=timeout, allow_redirects=True)
-            if resp.status_code != 200 or len(resp.content) < 2500:
+            if resp.status_code != 200 or len(resp.content) < 4000:
                 continue
             ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            raw = resp.content
             if not ctype.startswith("image/"):
-                if resp.content[:3] == b"\xff\xd8\xff":
+                if raw[:3] == b"\xff\xd8\xff":
                     ctype = "image/jpeg"
-                elif resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                elif raw[:8] == b"\x89PNG\r\n\x1a\n":
                     ctype = "image/png"
-                elif resp.content[:4] == b"RIFF" and resp.content[8:12] == b"WEBP":
+                elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
                     ctype = "image/webp"
                 else:
                     continue
-            b64 = base64.b64encode(resp.content).decode("ascii")
-            return f"data:{ctype};base64,{b64}"
+            if ctype == "image/svg+xml":
+                continue
+
+            with Image.open(io.BytesIO(raw)) as im:
+                w, h = im.size
+                if w < 320 or h < 220:
+                    continue
+                ratio = w / max(h, 1)
+                if ratio < 0.35 or ratio > 3.2:
+                    continue
+                dhash = _compute_dhash(im)
+
+            sha = hashlib.sha256(raw).hexdigest()
+            b64 = base64.b64encode(raw).decode("ascii")
+            return {
+                "url": url,
+                "url_key": _image_url_key(url),
+                "sha256": sha,
+                "dhash": dhash,
+                "data_uri": f"data:{ctype};base64,{b64}",
+            }
         except Exception as exc:
             log.warning("Could not download story image %s: %s", url[:80], exc)
-    return ""
+    return None
+
+
+def download_image_as_data_uri(url: str, timeout: float = 12.0) -> str:
+    """Download remote news photo so Playwright renders cleanly with zero CORS/hotlink issues."""
+    res = download_validated_image(url, timeout=timeout)
+    return res["data_uri"] if res else ""
 
 
 def resolve_two_distinct_images(
@@ -569,56 +654,105 @@ def resolve_two_distinct_images(
     brief: dict[str, Any],
     stories_pool: list[dict[str, Any]],
     char_uri: str = "",
+    used_fingerprints: list[dict[str, str]] | None = None,
+    prefer_companion_for_second: bool = False,
+    language: str = "en",
+    resolved_meta: list[dict[str, str]] | None = None,
 ) -> tuple[str, str]:
-    """Return (primary_uri, distinct_secondary_uri) using only story-relevant images & keyword web search."""
-    from news_extractor import search_web_images
+    """Return (primary_uri, distinct_secondary_uri) using ONLY real extracted & keyword-searched photos."""
+    from news_extractor import extract_search_keywords, search_web_images
 
-    is_raster_char = bool(char_uri and not char_uri.startswith("data:image/svg+xml"))
-    primary_urls: list[str] = []
-    for u in [story.get("image_url"), *(story.get("image_candidates") or []), brief.get("second_image_url")]:
-        su = str(u or "").strip()
-        if su and su not in primary_urls:
-            primary_urls.append(su)
+    del char_uri  # Never use dummy / AI-generated character images
+    del stories_pool  # Never borrow unrelated pool photos for the lead story
 
-    img1_uri = ""
-    img1_url = ""
-    for u in primary_urls:
-        uri = download_image_as_data_uri(u)
-        if uri:
-            img1_uri = uri
-            img1_url = u
-            break
+    blocked_fps: list[dict[str, str]] = list(used_fingerprints or [])
+    tried_keys: set[str] = set()
 
-    img2_uri = ""
-    for u in primary_urls:
-        if u == img1_url:
-            continue
-        uri = download_image_as_data_uri(u)
-        if uri and uri != img1_uri:
-            img2_uri = uri
-            break
-
-    # If fewer than 2 real story-specific images downloaded, search the internet by story keywords
-    if not img1_uri or not img2_uri:
-        web_urls = search_web_images(str(story.get("title") or ""), max_images=8)
-        for u in web_urls:
-            if u == img1_url or u in primary_urls:
-                continue
-            uri = download_image_as_data_uri(u)
-            if not uri:
-                continue
-            if not img1_uri:
-                img1_uri = uri
-                img1_url = u
-            elif uri != img1_uri and not img2_uri:
-                img2_uri = uri
+    def _try_candidates(urls: list[str], picked_fps: list[dict[str, str]], limit: int = 2) -> list[dict[str, str]]:
+        for u in urls:
+            if len(picked_fps) >= limit:
                 break
+            su = str(u or "").strip()
+            if not su:
+                continue
+            uk = _image_url_key(su)
+            if uk in tried_keys:
+                continue
+            tried_keys.add(uk)
+            if any(uk and uk == fp.get("url_key") for fp in blocked_fps):
+                continue
+            dl = download_validated_image(su)
+            if not dl:
+                continue
+            if _is_image_fingerprint_duplicate(dl, [*blocked_fps, *picked_fps]):
+                continue
+            picked_fps.append(dl)
+        return picked_fps
 
-    if not img1_uri and is_raster_char:
-        img1_uri = char_uri
-    if not img2_uri and is_raster_char and char_uri != img1_uri:
-        img2_uri = char_uri
+    # 1. Story's own extracted RSS + multi-source article images
+    story_urls: list[str] = []
+    for u in [story.get("image_url"), *(story.get("image_candidates") or [])]:
+        su = str(u or "").strip()
+        if su and su not in story_urls:
+            story_urls.append(su)
 
+    chosen: list[dict[str, str]] = []
+    _try_candidates(story_urls, chosen, limit=2)
+
+    # 2. If fewer than 2 distinct real photos, search internet by story keywords
+    if len(chosen) < 2:
+        ai_kws = [str(k).strip() for k in (brief.get("image_search_keywords") or []) if str(k).strip()]
+        title_str = str(story.get("title") or "")
+        extra_kws = [*ai_kws, extract_search_keywords(title_str, max_words=5)]
+        web_urls = search_web_images(
+            title_str,
+            max_images=12,
+            extra_queries=extra_kws,
+            language=language,
+        )
+        _try_candidates(web_urls, chosen, limit=2)
+
+    # 3. For Morning broadsheet's companion column, optionally resolve a distinct photo for the second story
+    if prefer_companion_for_second and len(chosen) >= 1 and brief.get("second_image_url"):
+        comp_chosen: list[dict[str, str]] = []
+        comp_urls = [str(brief.get("second_image_url") or "")]
+        comp_title = str(brief.get("second_story_title") or brief.get("second_headline") or "")
+        # Temporarily check against blocked + chosen[0]
+        for u in comp_urls:
+            uk = _image_url_key(u)
+            if not uk or any(uk == fp.get("url_key") for fp in [*blocked_fps, chosen[0]]):
+                continue
+            dl = download_validated_image(u)
+            if dl and not _is_image_fingerprint_duplicate(dl, [*blocked_fps, chosen[0]]):
+                comp_chosen.append(dl)
+                break
+        if not comp_chosen and comp_title:
+            for u in search_web_images(comp_title, max_images=6, language=language):
+                uk = _image_url_key(u)
+                if not uk or any(uk == fp.get("url_key") for fp in [*blocked_fps, chosen[0]]):
+                    continue
+                dl = download_validated_image(u)
+                if dl and not _is_image_fingerprint_duplicate(dl, [*blocked_fps, chosen[0]]):
+                    comp_chosen.append(dl)
+                    break
+        if comp_chosen:
+            if len(chosen) >= 2:
+                chosen[1] = comp_chosen[0]
+            else:
+                chosen.append(comp_chosen[0])
+
+    if resolved_meta is not None:
+        for item in chosen:
+            resolved_meta.append(
+                {
+                    "url_key": item["url_key"],
+                    "sha256": item["sha256"],
+                    "dhash": item["dhash"],
+                }
+            )
+
+    img1_uri = chosen[0]["data_uri"] if len(chosen) >= 1 else ""
+    img2_uri = chosen[1]["data_uri"] if len(chosen) >= 2 else ""
     return img1_uri, img2_uri
 
 

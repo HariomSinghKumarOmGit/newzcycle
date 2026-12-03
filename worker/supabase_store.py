@@ -338,32 +338,80 @@ class SupabaseStore:
         except Exception as exc:
             log.warning("Supabase save_automation_state error: %s", exc)
 
-    def get_recent_post_titles(self, language: str, limit: int = 80) -> list[str]:
-        """Return recent generated_posts headlines/titles for cross-outlet deduplication."""
+    def get_recent_post_titles(self, language: str, limit: int = 120) -> list[str]:
+        """Return recent posted story titles & generated headlines for cross-outlet deduplication."""
         if not self.enabled:
             return []
+        titles: list[str] = []
+        posted_story_ids: list[str] = []
         try:
             resp = requests.get(
                 f"{self.url}/rest/v1/generated_posts",
                 headers=self._headers(),
                 params={
                     "language": f"eq.{language}",
-                    "select": "headline_top,headline_highlight",
+                    "select": "story_id,headline_top,headline_highlight,subheadline",
                     "order": "created_at.desc",
                     "limit": str(limit),
                 },
                 timeout=10,
             )
             if resp.status_code == 200:
-                titles: list[str] = []
                 for row in resp.json():
+                    sid = str(row.get("story_id") or "").strip()
+                    if sid:
+                        posted_story_ids.append(sid)
                     combined = f"{row.get('headline_top', '')} {row.get('headline_highlight', '')}".strip()
                     if combined:
                         titles.append(combined)
-                return titles
+
+            # Also pull original RSS story titles from `stories` so raw-vs-raw title matching catches cross-outlet dupes
+            if posted_story_ids:
+                st_resp = requests.get(
+                    f"{self.url}/rest/v1/stories",
+                    headers=self._headers(),
+                    params={
+                        "language": f"eq.{language}",
+                        "select": "story_id,title",
+                        "order": "scraped_at.desc",
+                        "limit": str(limit),
+                    },
+                    timeout=10,
+                )
+                if st_resp.status_code == 200:
+                    posted_set = set(posted_story_ids)
+                    for row in st_resp.json():
+                        if str(row.get("story_id") or "") in posted_set and row.get("title"):
+                            titles.append(str(row["title"]))
         except Exception as exc:
             log.warning("Supabase get_recent_post_titles failed: %s", exc)
-        return []
+        return titles
+
+    def get_recent_used_image_urls(self, language: str, limit: int = 120) -> list[str]:
+        """Return source_image_url values from recent generated_posts to prevent repeating photos."""
+        if not self.enabled:
+            return []
+        urls: list[str] = []
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/generated_posts",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "select": "source_image_url",
+                    "order": "created_at.desc",
+                    "limit": str(limit),
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                for row in resp.json():
+                    u = str(row.get("source_image_url") or "").strip()
+                    if u:
+                        urls.append(u)
+        except Exception as exc:
+            log.warning("Supabase get_recent_used_image_urls failed: %s", exc)
+        return urls
 
     def notify_admin_and_assigned_users(
         self,
