@@ -202,16 +202,28 @@ def _extract_xml_item_image(item_el: ET.Element, base_url: str = "") -> str:
     return ""
 
 
-def resolve_article_og_image(article_url: str, timeout: float = 8.0) -> str:
+def resolve_article_images(article_url: str, timeout: float = 8.0, max_images: int = 4) -> list[str]:
+    """Collect multiple distinct valid image URLs from an article page."""
     if not article_url or not article_url.startswith(("http://", "https://")):
-        return ""
+        return []
+    found: list[str] = []
+    seen_keys: set[str] = set()
+
+    def _add(cand: str) -> None:
+        if len(found) >= max_images or not is_valid_image_url(cand):
+            return
+        key = cand.split("?", 1)[0].rstrip("/")
+        if key not in seen_keys:
+            seen_keys.add(key)
+            found.append(cand)
+
     try:
         resp = requests.get(article_url, headers=HEADERS, timeout=timeout, allow_redirects=True)
         if resp.status_code != 200 or not resp.text:
-            return ""
+            return []
         final_url = resp.url or article_url
         if "news.google.com" in urlparse(final_url).netloc.lower():
-            return ""
+            return []
         soup = BeautifulSoup(resp.text[:250000], "html.parser")
         for attr_name, attr_val in (
             ("property", "og:image:secure_url"),
@@ -222,25 +234,26 @@ def resolve_article_og_image(article_url: str, timeout: float = 8.0) -> str:
         ):
             tag = soup.find("meta", attrs={attr_name: attr_val})
             if tag and tag.get("content"):
-                cand = urljoin(final_url, str(tag["content"]).strip())
-                if is_valid_image_url(cand):
-                    return cand
+                _add(urljoin(final_url, str(tag["content"]).strip()))
         link_img = soup.find("link", attrs={"rel": "image_src"})
         if link_img and link_img.get("href"):
-            cand = urljoin(final_url, str(link_img["href"]).strip())
-            if is_valid_image_url(cand):
-                return cand
-        for img in soup.select("article img, main img, figure img")[:10]:
+            _add(urljoin(final_url, str(link_img["href"]).strip()))
+        for img in soup.select("article img, main img, figure img")[:16]:
             for attr in ("src", "data-src", "data-original"):
                 raw = str(img.get(attr) or "").strip()
-                if not raw:
-                    continue
-                cand = urljoin(final_url, raw)
-                if is_valid_image_url(cand):
-                    return cand
+                if raw:
+                    _add(urljoin(final_url, raw))
+                    break
+            if len(found) >= max_images:
+                break
+        return found
     except Exception:
-        return ""
-    return ""
+        return found
+
+
+def resolve_article_og_image(article_url: str, timeout: float = 8.0) -> str:
+    imgs = resolve_article_images(article_url, timeout=timeout, max_images=1)
+    return imgs[0] if imgs else ""
 
 
 def fetch_single_feed(source_cfg: dict[str, str]) -> list[dict[str, Any]]:
@@ -436,20 +449,25 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
 
 
 def enrich_story_images(stories: list[dict[str, Any]], max_fetch: int = 16) -> None:
-    targets = [st for st in stories[:max_fetch] if not is_valid_image_url(st.get("image_url"))]
+    targets = [
+        st
+        for st in stories[:max_fetch]
+        if not is_valid_image_url(st.get("image_url")) or len(st.get("image_candidates") or []) < 2
+    ]
     if not targets:
         return
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        futs = {pool.submit(resolve_article_og_image, st["url"]): st for st in targets}
+        futs = {pool.submit(resolve_article_images, st["url"], 8.0, 4): st for st in targets}
         for fut in concurrent.futures.as_completed(futs):
             st = futs[fut]
             try:
-                img = fut.result()
-                if img:
-                    st["image_url"] = img
-                    cands = st.setdefault("image_candidates", [])
+                imgs = fut.result()
+                cands = st.setdefault("image_candidates", [])
+                for img in imgs:
                     if img not in cands:
                         cands.append(img)
+                if not is_valid_image_url(st.get("image_url")) and cands:
+                    st["image_url"] = cands[0]
             except Exception:
                 pass
 

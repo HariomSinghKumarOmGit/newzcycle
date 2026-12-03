@@ -142,7 +142,7 @@ def _build_morning_zennews(ctx: dict[str, Any]) -> str:
     shayari_text = _esc(ctx["shayari_text"])
 
     img1 = ctx["hero_photo"]
-    img2 = ctx["second_photo"] or img1
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else ""
     font_scale = 1.0 if h >= 1700 else 0.78
 
     body_font = "'Noto Sans Devanagari', 'Lora', serif" if is_hi else "'Lora', Georgia, serif"
@@ -248,7 +248,7 @@ def _build_regular_news(ctx: dict[str, Any], is_carousel_cover: bool = False) ->
     swipe_lbl = "स्वाइप करें" if is_hi else "Swipe"
 
     img1 = ctx["hero_photo"]
-    img2 = ctx["second_photo"] or img1
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else ""
 
     css = f"""
       body {{ background:#F5F5F5; color:#18181B; font-family:'Montserrat','Noto Sans Devanagari',sans-serif; }}
@@ -634,7 +634,7 @@ def _build_mag_numbered_page(ctx: dict[str, Any]) -> str:
     font_scale = 1.0 if h >= 1700 else 0.78
 
     img1 = ctx["hero_photo"]
-    img2 = ctx["second_photo"] or img1
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else ""
     bullets = list(ctx.get("bullets") or [])
     pts = [
         bullets[0] if len(bullets) > 0 else ctx["sub"],
@@ -707,7 +707,7 @@ def _build_mag_feature_page(ctx: dict[str, Any]) -> str:
     font_scale = 1.0 if h >= 1700 else 0.78
 
     img1 = ctx["hero_photo"]
-    img2 = ctx["second_photo"] or img1
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else ""
     quote = _esc(ctx["quote_text"])
     sub_lbl = "आगे का विश्लेषण" if is_hi else "DEEP DIVE • KEY CONTEXT"
     body_txt = _esc(ctx["body_summary"])

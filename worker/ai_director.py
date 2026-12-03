@@ -528,33 +528,93 @@ def download_image_as_data_uri(url: str, timeout: float = 12.0) -> str:
     """Download remote news photo so Playwright renders cleanly with zero CORS/hotlink issues."""
     if not url:
         return ""
-    try:
-        resp = requests.get(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-                "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
-                "Referer": url,
-            },
-            timeout=timeout,
-        )
-        if resp.status_code != 200 or len(resp.content) < 2500:
-            return ""
-        ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
-        if not ctype.startswith("image/"):
-            if resp.content[:3] == b"\xff\xd8\xff":
-                ctype = "image/jpeg"
-            elif resp.content[:8] == b"\x89PNG\r\n\x1a\n":
-                ctype = "image/png"
-            elif resp.content[:4] == b"RIFF" and resp.content[8:12] == b"WEBP":
-                ctype = "image/webp"
-            else:
-                return ""
-        b64 = base64.b64encode(resp.content).decode("ascii")
-        return f"data:{ctype};base64,{b64}"
-    except Exception as exc:
-        log.warning("Could not download story image %s: %s", url[:80], exc)
-        return ""
+    header_variants = (
+        {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
+            "Referer": url,
+        },
+        {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
+        },
+    )
+    for hdrs in header_variants:
+        try:
+            resp = requests.get(url, headers=hdrs, timeout=timeout, allow_redirects=True)
+            if resp.status_code != 200 or len(resp.content) < 2500:
+                continue
+            ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+            if not ctype.startswith("image/"):
+                if resp.content[:3] == b"\xff\xd8\xff":
+                    ctype = "image/jpeg"
+                elif resp.content[:8] == b"\x89PNG\r\n\x1a\n":
+                    ctype = "image/png"
+                elif resp.content[:4] == b"RIFF" and resp.content[8:12] == b"WEBP":
+                    ctype = "image/webp"
+                else:
+                    continue
+            b64 = base64.b64encode(resp.content).decode("ascii")
+            return f"data:{ctype};base64,{b64}"
+        except Exception as exc:
+            log.warning("Could not download story image %s: %s", url[:80], exc)
+    return ""
+
+
+def resolve_two_distinct_images(
+    story: dict[str, Any],
+    brief: dict[str, Any],
+    stories_pool: list[dict[str, Any]],
+    char_uri: str = "",
+) -> tuple[str, str]:
+    """Return (primary_uri, distinct_secondary_uri) with no blank boxes and no duplicate image."""
+    primary_urls: list[str] = []
+    for u in [story.get("image_url"), *(story.get("image_candidates") or [])]:
+        su = str(u or "").strip()
+        if su and su not in primary_urls:
+            primary_urls.append(su)
+
+    img1_uri = ""
+    img1_url = ""
+    for u in primary_urls:
+        uri = download_image_as_data_uri(u)
+        if uri:
+            img1_uri = uri
+            img1_url = u
+            break
+
+    if not img1_uri and char_uri:
+        img1_uri = char_uri
+
+    secondary_urls: list[str] = []
+    for u in [
+        *(story.get("image_candidates") or []),
+        brief.get("second_image_url"),
+    ]:
+        su = str(u or "").strip()
+        if su and su != img1_url and su not in secondary_urls:
+            secondary_urls.append(su)
+
+    cur_id = str(story.get("story_id") or "")
+    for other in stories_pool:
+        if str(other.get("story_id") or "") == cur_id:
+            continue
+        for u in [other.get("image_url"), *(other.get("image_candidates") or [])]:
+            su = str(u or "").strip()
+            if su and su != img1_url and su not in secondary_urls:
+                secondary_urls.append(su)
+
+    img2_uri = ""
+    for u in secondary_urls[:10]:
+        uri = download_image_as_data_uri(u)
+        if uri and uri != img1_uri:
+            img2_uri = uri
+            break
+
+    if not img2_uri and char_uri and char_uri != img1_uri:
+        img2_uri = char_uri
+
+    return img1_uri, img2_uri
 
 
 def _is_valid_image_bytes(raw: bytes) -> str | None:

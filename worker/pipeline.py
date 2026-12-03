@@ -19,6 +19,7 @@ from ai_director import (
     enrich_brief_for_edition,
     generate_character_asset,
     generate_post_brief,
+    resolve_two_distinct_images,
 )
 from config import Settings, get_settings
 from ig_publisher import (
@@ -435,13 +436,17 @@ def _execute_cycle_languages(
                         if sh_line not in str(brief.get("caption") or ""):
                             brief["caption"] = f"{brief['caption']}\n\n{sh_line}".strip()
 
-                    news_photo_uri = download_image_as_data_uri(str(story.get("image_url") or ""))
-                    second_photo_uri = download_image_as_data_uri(str(brief.get("second_image_url") or ""))
                     char_uri, char_provider = generate_character_asset(
                         story,
                         brief,
                         cfg,
                         cache_dir=cfg.assets_dir / "characters",
+                    )
+                    news_photo_uri, second_photo_uri = resolve_two_distinct_images(
+                        story,
+                        brief,
+                        stories,
+                        char_uri=char_uri,
                     )
 
                     is_carousel = carousel or template_mode in (
