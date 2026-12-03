@@ -2,6 +2,72 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase";
 
+export async function GET(req: NextRequest) {
+  const auth = await authenticateRequest(req);
+  if ("error" in auth) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
+  if (workerUrl) {
+    try {
+      const res = await fetch(`${workerUrl}/health`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      return NextResponse.json({ ok: res.ok, dispatcher: "worker", worker_health: data });
+    } catch (err) {
+      return NextResponse.json({
+        ok: false,
+        dispatcher: "worker",
+        error: err instanceof Error ? err.message : "Worker unreachable",
+      });
+    }
+  }
+
+  const ghRepo = process.env.GITHUB_REPO?.trim();
+  const ghToken = process.env.GITHUB_TOKEN?.trim();
+  if (ghRepo && ghToken) {
+    try {
+      const ghRes = await fetch(
+        `https://api.github.com/repos/${ghRepo}/actions/workflows/autopilot.yml/runs?per_page=1`,
+        {
+          cache: "no-store",
+          headers: {
+            Authorization: `Bearer ${ghToken}`,
+            Accept: "application/vnd.github+json",
+          },
+        }
+      );
+      if (!ghRes.ok) {
+        return NextResponse.json({ ok: false, dispatcher: "github_actions", error: `GitHub API ${ghRes.status}` });
+      }
+      const json = await ghRes.json();
+      const run = json?.workflow_runs?.[0];
+      return NextResponse.json({
+        ok: true,
+        dispatcher: "github_actions",
+        github_run: run
+          ? {
+              id: run.id,
+              status: run.status,
+              conclusion: run.conclusion,
+              html_url: run.html_url,
+              created_at: run.created_at,
+              updated_at: run.updated_at,
+            }
+          : null,
+      });
+    } catch (err) {
+      return NextResponse.json({
+        ok: false,
+        dispatcher: "github_actions",
+        error: err instanceof Error ? err.message : "GitHub API unreachable",
+      });
+    }
+  }
+
+  return NextResponse.json({ ok: false, dispatcher: "none", error: "No worker or GitHub Actions configured" });
+}
+
 export async function POST(req: NextRequest) {
   const auth = await authenticateRequest(req);
   if ("error" in auth) {
@@ -84,6 +150,13 @@ export async function POST(req: NextRequest) {
       const txt = await ghRes.text();
       return NextResponse.json({ error: `GitHub dispatch failed: ${txt}` }, { status: 502 });
     }
+    await auth.admin.from("pipeline_runs").insert({
+      languages,
+      processed_count: 0,
+      error_count: 0,
+      status: "running",
+      details: { dispatcher: "github_actions", template, publish },
+    });
     return NextResponse.json({ ok: true, dispatcher: "github_actions", status: "dispatched" });
   }
 

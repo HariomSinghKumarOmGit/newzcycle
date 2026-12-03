@@ -70,6 +70,14 @@ type PipelineRun = {
   error_count: number;
   status: string;
 };
+type GitHubRunStatus = {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+  created_at: string;
+  updated_at: string;
+};
 type AccessRow = { user_id: string; scraper_id: string; can_run: boolean; can_publish: boolean };
 
 export default function DashboardPage() {
@@ -100,6 +108,8 @@ export default function DashboardPage() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string>("");
   const [recentTriggerUntil, setRecentTriggerUntil] = useState<number>(0);
   const [showStatus, setShowStatus] = useState(false);
+  const [githubRun, setGithubRun] = useState<GitHubRunStatus | null>(null);
+  const [dispatcherType, setDispatcherType] = useState<string>("");
   const fetchingRef = useRef(false);
 
   const loadData = useCallback(
@@ -107,17 +117,23 @@ export default function DashboardPage() {
       if (!supabase || fetchingRef.current) return;
       fetchingRef.current = true;
       try {
-        const [{ data: prof }, { data: st }, { data: gp }, { data: pr }] = await Promise.all([
+        const [{ data: prof }, { data: st }, { data: gp }, { data: pr }, trigRes] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", userId).single(),
           supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
           supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
           supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
+          fetch("/api/trigger", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).catch(() => null),
         ]);
 
         if (prof) setProfile(prof as Profile);
         setStories((st as Story[]) || []);
         setPosts((gp as GeneratedPost[]) || []);
         setRuns((pr as PipelineRun[]) || []);
+        if (trigRes && trigRes.ok) {
+          const trigJson = await trigRes.json().catch(() => null);
+          if (trigJson?.dispatcher) setDispatcherType(trigJson.dispatcher);
+          if (trigJson?.github_run !== undefined) setGithubRun(trigJson.github_run);
+        }
         setLastSyncedAt(new Date().toLocaleTimeString());
 
         if (prof?.role === "admin") {
@@ -164,7 +180,8 @@ export default function DashboardPage() {
   }, [supabase, loadData]);
 
   // Real-time Supabase subscriptions + smart polling fallback so actions auto-update without reloading
-  const hasRunningPipeline = runs.some((r) => r.status === "running");
+  const isGithubRunning = githubRun?.status === "queued" || githubRun?.status === "in_progress";
+  const hasRunningPipeline = isGithubRunning || runs.some((r) => r.status === "running");
   useEffect(() => {
     if (!supabase || !sessionToken || !profile?.id || !autoSync) return;
 
@@ -568,14 +585,32 @@ export default function DashboardPage() {
         >
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>CURRENT ACTION</div>
-            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: busy || hasRunningPipeline ? "#facc15" : "#10b981" }}>
-              {busy ? "Dispatching Pipeline..." : hasRunningPipeline ? "Pipeline Running..." : "Idle / Ready"}
+            <div style={{ fontSize: 14, fontWeight: 800, marginTop: 4, color: busy || hasRunningPipeline ? "#facc15" : githubRun?.conclusion === "failure" ? "#ef4444" : "#10b981" }}>
+              {busy
+                ? "Dispatching Pipeline..."
+                : isGithubRunning
+                  ? `GitHub Actions: ${githubRun?.status.replace("_", " ")}...`
+                  : hasRunningPipeline
+                    ? "Pipeline Running..."
+                    : githubRun?.conclusion === "failure"
+                      ? "Last GitHub Run Failed"
+                      : "Idle / Ready"}
             </div>
+            {githubRun?.html_url && (
+              <a
+                href={githubRun.html_url}
+                target="_blank"
+                rel="noreferrer"
+                style={{ fontSize: 11.5, color: "#38bdf8", textDecoration: "underline", display: "inline-block", marginTop: 3 }}
+              >
+                View GitHub Run ({githubRun.conclusion || githubRun.status}) →
+              </a>
+            )}
           </div>
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>LATEST PIPELINE RUN</div>
             <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: "#e2e8f0" }}>
-              {runs[0] ? `${runs[0].status.toUpperCase()} (${runs[0].processed_count} ok, ${runs[0].error_count} err)` : "No runs yet"}
+              {runs[0] ? `${runs[0].status.toUpperCase()} (${runs[0].processed_count} ok, ${runs[0].error_count} err)` : dispatcherType === "github_actions" && githubRun ? `GH: ${githubRun.conclusion || githubRun.status}` : "No runs yet"}
             </div>
             {runs[0] && (
               <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
