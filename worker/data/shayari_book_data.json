@@ -1,0 +1,272 @@
+[
+  {
+    "id": 1,
+    "author": "Mirza Ghalib",
+    "book": "Diwan-e-Ghalib",
+    "hi_label": "शायरी • दीवान-ए-ग़ालिब",
+    "hi_text": "“हज़ारों ख़्वाहिशें ऐसी कि हर ख़्वाहिश पे दम निकले, बहुत निकले मेरे अरमान लेकिन फिर भी कम निकले।” — मिर्ज़ा ग़ालिब",
+    "en_label": "BOOK SHAYARI • DIWAN-E-GHALIB",
+    "en_text": "“Thousands of desires, each worth dying for; many were fulfilled, yet so many still remain.” — Mirza Ghalib"
+  },
+  {
+    "id": 2,
+    "author": "Allama Iqbal",
+    "book": "Bal-e-Jibril",
+    "hi_label": "शायरी • बाल-ए-जिब्रील",
+    "hi_text": "“ख़ुदी को कर बुलंद इतना कि हर तक़दीर से पहले, ख़ुदा बंदे से ख़ुद पूछे बता तेरी रज़ा क्या है।” — अल्लामा इक़बाल",
+    "en_label": "BOOK SHAYARI • BAL-E-JIBRIL",
+    "en_text": "“Elevate yourself so high that before every decree, destiny itself asks what your wish may be.” — Allama Iqbal"
+  },
+  {
+    "id": 3,
+    "author": "Harivansh Rai Bachchan",
+    "book": "Madhushala",
+    "hi_label": "पुस्तक अंश • मधुशाला",
+    "hi_text": "“मृदु भावों के अंगूरों की आज बना लाया हाला, प्रियतम अपने ही हाथों से आज पिलाऊँगा प्याला।” — हरिवंश राय बच्चन",
+    "en_label": "BOOK QUOTE • MADHUSHALA",
+    "en_text": "“From grapes of gentle feelings I have brewed this cup today; with my own hands, beloved, I offer it to you.” — Harivansh Rai Bachchan"
+  },
+  {
+    "id": 4,
+    "author": "Faiz Ahmad Faiz",
+    "book": "Nuskha-e-Wafa",
+    "hi_label": "शायरी • नुस्ख़ा-ए-वफ़ा",
+    "hi_text": "“दिल ना-उम्मीद तो नहीं नाकाम ही तो है, लम्बी है ग़म की शाम मगर शाम ही तो है।” — फ़ैज़ अहमद फ़ैज़",
+    "en_label": "BOOK SHAYARI • NUSKHA-E-WAFA",
+    "en_text": "“The heart is not hopeless, only waiting to rise; long is the evening of trials, yet dawn always arrives.” — Faiz Ahmad Faiz"
+  },
+  {
+    "id": 5,
+    "author": "Gulzar",
+    "book": "Raat Pashmine Ki",
+    "hi_label": "शायरी • रात पश्मीने की",
+    "hi_text": "“थोड़ा है थोड़े की ज़रूरत है, ज़िंदगी फिर भी यहाँ ख़ूबसूरत है।” — गुलज़ार",
+    "en_label": "BOOK SHAYARI • RAAT PASHMINE KI",
+    "en_text": "“Little we have, and little more we seek; yet life, in its quiet grace, remains deeply beautiful.” — Gulzar"
+  },
+  {
+    "id": 6,
+    "author": "Ramdhari Singh Dinkar",
+    "book": "Rashmirathi",
+    "hi_label": "पुस्तक अंश • रश्मिरथी",
+    "hi_text": "“वसुधा का नेता कौन हुआ? भूखण्ड-विजेता कौन हुआ? जिसने न कभी आराम किया, विघ्नों में रहकर नाम किया।” — दिनकर",
+    "en_label": "BOOK QUOTE • RASHMIRATHI",
+    "en_text": "“Who became the leader of the earth? The one who never rested, and carved a name amidst every storm.” — Ramdhari Singh Dinkar"
+  },
+  {
+    "id": 7,
+    "author": "Dushyant Kumar",
+    "book": "Saaye Mein Dhoop",
+    "hi_label": "शायरी • साये में धूप",
+    "hi_text": "“सिर्फ़ हंगामा खड़ा करना मेरा मक़सद नहीं, मेरी कोशिश है कि ये सूरत बदलनी चाहिए।” — दुष्यंत कुमार",
+    "en_label": "BOOK SHAYARI • SAAYE MEIN DHOOP",
+    "en_text": "“Raising mere noise is never my aim; my true endeavour is that this reality must change.” — Dushyant Kumar"
+  },
+  {
+    "id": 8,
+    "author": "Mir Taqi Meer",
+    "book": "Kulliyat-e-Meer",
+    "hi_label": "शायरी • कुल्लियात-ए-मीर",
+    "hi_text": "“पत्ता पत्ता बूटा बूटा हाल हमारा जाने है, जाने न जाने गुल ही न जाने बाग़ तो सारा जाने है।” — मीर तक़ी मीर",
+    "en_label": "BOOK SHAYARI • KULLIYAT-E-MEER",
+    "en_text": "“Every leaf and every branch knows our quiet tale; the flower may overlook it, yet the whole garden knows.” — Mir Taqi Meer"
+  },
+  {
+    "id": 9,
+    "author": "Rabindranath Tagore",
+    "book": "Gitanjali",
+    "hi_label": "पुस्तक अंश • गीतांजलि",
+    "hi_text": "“जहाँ मन निर्भय हो और मस्तक ऊँचा रहे, जहाँ ज्ञान मुक्त हो—हे पिता, मेरे देश को उस स्वर्ग में जगाओ।” — रवींद्रनाथ टैगोर",
+    "en_label": "BOOK QUOTE • GITANJALI",
+    "en_text": "“Where the mind is without fear and the head is held high, into that heaven of freedom, let my country awake.” — Rabindranath Tagore"
+  },
+  {
+    "id": 10,
+    "author": "Rahat Indori",
+    "book": "Naraz",
+    "hi_label": "शायरी • नाराज़",
+    "hi_text": "“बुलाती है मगर जाने का नहीं, ये दुनिया है इधर जाने का नहीं।” — राहत इंदौरी",
+    "en_label": "BOOK SHAYARI • NARAZ",
+    "en_text": "“The world may call out loud with illusions, yet stand your ground and choose your path with wisdom.” — Rahat Indori"
+  },
+  {
+    "id": 11,
+    "author": "Bashir Badr",
+    "book": "Ujaale Apni Yaadon Ke",
+    "hi_label": "शायरी • उजाले अपनी यादों के",
+    "hi_text": "“उजाले अपनी यादों के हमारे साथ रहने दो, न जाने किस गली में ज़िंदगी की शाम हो जाए।” — बशीर बद्र",
+    "en_label": "BOOK SHAYARI • UJAALE APNI YAADON KE",
+    "en_text": "“Let the light of our cherished memories stay with us; we never know which lane holds life's quiet dusk.” — Bashir Badr"
+  },
+  {
+    "id": 12,
+    "author": "Jaun Elia",
+    "book": "Shayad",
+    "hi_label": "शायरी • शायद",
+    "hi_text": "“बहुत नज़दीक आती जा रही हो, बिछड़ने का इरादा कर लिया क्या?” — जौन एलिया",
+    "en_label": "BOOK SHAYARI • SHAYAD",
+    "en_text": "“The closer a moment draws to perfection, the more precious its fleeting stillness becomes.” — Jaun Elia"
+  },
+  {
+    "id": 13,
+    "author": "Kabir Das",
+    "book": "Kabir Bijak",
+    "hi_label": "पुस्तक अंश • कबीर बीजक",
+    "hi_text": "“धीरे धीरे रे मना, धीरे सब कुछ होय, माली सींचे सौ घड़ा, ऋतु आए फल होय।” — संत कबीर",
+    "en_label": "BOOK QUOTE • KABIR BIJAK",
+    "en_text": "“Slowly, O mind, all things unfold in their own time; a hundred pitchers may water the tree, yet fruit comes in season.” — Kabir"
+  },
+  {
+    "id": 14,
+    "author": "Nida Fazli",
+    "book": "Khoya Hua Sa Kuch",
+    "hi_label": "शायरी • खोया हुआ सा कुछ",
+    "hi_text": "“सफ़र में धूप तो होगी जो चल सको तो चलो, सभी हैं भीड़ में तुम भी निकल सको तो चलो।” — निदा फ़ाज़ली",
+    "en_label": "BOOK SHAYARI • KHOYA HUA SA KUCH",
+    "en_text": "“There will be harsh sun along the road; if you can walk through it, walk on and rise above the crowd.” — Nida Fazli"
+  },
+  {
+    "id": 15,
+    "author": "Sahir Ludhianvi",
+    "book": "Talkhiyan",
+    "hi_label": "शायरी • तल्ख़ियाँ",
+    "hi_text": "“वो सुबह कभी तो आएगी, इन काली सदियों के सर से जब रात का आँचल ढलकेगा।” — साहिर लुधियानवी",
+    "en_label": "BOOK SHAYARI • TALKHIYAN",
+    "en_text": "“That dawn will surely arrive one day, when the dark veil of long nights slips away from the horizon.” — Sahir Ludhianvi"
+  },
+  {
+    "id": 16,
+    "author": "Jaishankar Prasad",
+    "book": "Kamayani",
+    "hi_label": "पुस्तक अंश • कामायनी",
+    "hi_text": "“शक्ति के विद्युत्कण जो व्यस्त विकल बिखरे हैं हो निरुपाय, समन्वय उसका करे समस्त विजयिनी मानवता हो जाय।” — जयशंकर प्रसाद",
+    "en_label": "BOOK QUOTE • KAMAYANI",
+    "en_text": "“Scattered sparks of energy find their true strength only when united in harmony for humanity's triumph.” — Jaishankar Prasad"
+  },
+  {
+    "id": 17,
+    "author": "Ahmad Faraz",
+    "book": "Tanha Tanha",
+    "hi_label": "शायरी • तन्हा तन्हा",
+    "hi_text": "“अब के हम बिछड़े तो शायद कभी ख़्वाबों में मिलें, जिस तरह सूखे हुए फूल किताबों में मिलें।” — अहमद फ़राज़",
+    "en_label": "BOOK SHAYARI • TANHA TANHA",
+    "en_text": "“If we part this time, perhaps we shall meet in dreams—like pressed flowers preserved inside old books.” — Ahmad Faraz"
+  },
+  {
+    "id": 18,
+    "author": "Munshi Premchand",
+    "book": "Godaan",
+    "hi_label": "पुस्तक अंश • गोदान",
+    "hi_text": "“विपत्ति से बढ़कर अनुभव सिखाने वाला कोई विद्यालय आज तक नहीं खुला।” — मुंशी प्रेमचंद",
+    "en_label": "BOOK QUOTE • GODAAN",
+    "en_text": "“No school has ever opened that teaches life's deepest wisdom better than adversity itself.” — Munshi Premchand"
+  },
+  {
+    "id": 19,
+    "author": "Majrooh Sultanpuri",
+    "book": "Ghazal Collection",
+    "hi_label": "शायरी • मजरूह सुल्तानपुरी",
+    "hi_text": "“मैं अकेला ही चला था जानिब-ए-मंज़िल मगर, लोग साथ आते गए और कारवाँ बनता गया।” — मजरूह सुल्तानपुरी",
+    "en_label": "BOOK SHAYARI • MAJROOH SULTANPURI",
+    "en_text": "“I set out alone toward the destination, yet people kept joining along the way until a caravan was formed.” — Majrooh Sultanpuri"
+  },
+  {
+    "id": 20,
+    "author": "Rumi",
+    "book": "Masnavi",
+    "hi_label": "पुस्तक अंश • मसनवी",
+    "hi_text": "“तुम समुद्र में एक बूँद नहीं हो, तुम एक बूँद में पूरा समुद्र हो।” — रूमी",
+    "en_label": "BOOK QUOTE • MASNAVI",
+    "en_text": "“You are not a drop in the ocean. You are the entire ocean in a single drop.” — Rumi"
+  },
+  {
+    "id": 21,
+    "author": "Amrita Pritam",
+    "book": "Kagaz Te Canvas",
+    "hi_label": "पुस्तक अंश • कागज़ ते कैनवास",
+    "hi_text": "“जहाँ विचार एक होते हैं, वहाँ दूरियाँ भी संवाद बन जाती हैं।” — अमृता प्रीतम",
+    "en_label": "BOOK QUOTE • KAGAZ TE CANVAS",
+    "en_text": "“Where thoughts meet in truth, even the longest distances turn into quiet dialogue.” — Amrita Pritam"
+  },
+  {
+    "id": 22,
+    "author": "Kaifi Azmi",
+    "book": "Aawara Sajde",
+    "hi_label": "शायरी • आवारा सजदे",
+    "hi_text": "“झुक के सलाम करने में क्या हर्ज़ है मगर, सर इतना मत झुकाओ कि दस्तार गिर पड़े।” — कैफ़ी आज़मी",
+    "en_label": "BOOK SHAYARI • AAWARA SAJDE",
+    "en_text": "“There is grace in humility, yet never bow so low that your self-respect slips away.” — Kaifi Azmi"
+  },
+  {
+    "id": 23,
+    "author": "Suryakant Tripathi Nirala",
+    "book": "Parimal",
+    "hi_label": "पुस्तक अंश • परिमल",
+    "hi_text": "“वर दे, वीणावादिनी वर दे! प्रिय स्वतंत्र-रव अमृत-मंत्र नव भारत में भर दे!” — निराला",
+    "en_label": "BOOK QUOTE • PARIMAL",
+    "en_text": "“Grant the gift of fearless song, and fill the morning air with the spirit of renewal and wisdom.” — Nirala"
+  },
+  {
+    "id": 24,
+    "author": "Waseem Barelvi",
+    "book": "Mizaaj",
+    "hi_label": "शायरी • मिज़ाज",
+    "hi_text": "“उसूलों पे जहाँ आँच आए टकराना ज़रूरी है, जो ज़िंदा हो तो फिर ज़िंदा नज़र आना ज़रूरी है।” — वसीम बरेलवी",
+    "en_label": "BOOK SHAYARI • MIZAAJ",
+    "en_text": "“Where principles are tested, standing firm is essential; if you are alive, let your courage be seen.” — Waseem Barelvi"
+  },
+  {
+    "id": 25,
+    "author": "Mahadevi Verma",
+    "book": "Yama",
+    "hi_label": "पुस्तक अंश • यामा",
+    "hi_text": "“मधुर मधुर मेरे दीपक जल, युग युग प्रतिदिन प्रतिक्षण प्रतिपल, प्रियतम का पथ आलोकित कर।” — महादेवी वर्मा",
+    "en_label": "BOOK QUOTE • YAMA",
+    "en_text": "“Burn gently, O my lamp, through every age and every dawn, illuminating the path ahead.” — Mahadevi Verma"
+  },
+  {
+    "id": 26,
+    "author": "Javed Akhtar",
+    "book": "Tarkash",
+    "hi_label": "शायरी • तरकश",
+    "hi_text": "“क्यों डरें ज़िंदगी में क्या होगा, कुछ न होगा तो तजुर्बा होगा।” — जावेद अख्तर",
+    "en_label": "BOOK SHAYARI • TARKASH",
+    "en_text": "“Why fear what tomorrow may bring? Even if nothing else comes of it, experience surely will.” — Javed Akhtar"
+  },
+  {
+    "id": 27,
+    "author": "Swami Vivekananda",
+    "book": "Complete Works",
+    "hi_label": "पुस्तक अंश • विवेकानंद साहित्य",
+    "hi_text": "“उठो, जागो और तब तक मत रुको जब तक लक्ष्य प्राप्त न हो जाए।” — स्वामी विवेकानंद",
+    "en_label": "BOOK QUOTE • COMPLETE WORKS",
+    "en_text": "“Arise, awake, and stop not until the goal is reached.” — Swami Vivekananda"
+  },
+  {
+    "id": 28,
+    "author": "Kumar Vishwas",
+    "book": "Koi Deewana Kehta Hai",
+    "hi_label": "शायरी • कोई दीवाना कहता है",
+    "hi_text": "“भ्रमर कोई कुमुदुनी पर मचल बैठा तो हंगामा, हमारे दिल में कोई ख़्वाब पल बैठा तो हंगामा।” — कुमार विश्वास",
+    "en_label": "BOOK SHAYARI • KOI DEEWANA KEHTA HAI",
+    "en_text": "“When a quiet dream takes root in the heart against all odds, the whole world takes notice.” — Kumar Vishwas"
+  },
+  {
+    "id": 29,
+    "author": "Atal Bihari Vajpayee",
+    "book": "Meri Ekyavan Kavitayein",
+    "hi_label": "पुस्तक अंश • मेरी इक्यावन कविताएँ",
+    "hi_text": "“हार नहीं मानूँगा, रार नई ठानूँगा, काल के कपाल पर लिखता मिटाता हूँ, गीत नया गाता हूँ।” — अटल बिहारी वाजपेयी",
+    "en_label": "BOOK QUOTE • MERI EKYAVAN KAVITAYEIN",
+    "en_text": "“I will not accept defeat; on the forehead of time itself, I write anew and sing a fresh song.” — Atal Bihari Vajpayee"
+  },
+  {
+    "id": 30,
+    "author": "A. P. J. Abdul Kalam",
+    "book": "Wings of Fire",
+    "hi_label": "पुस्तक अंश • विंग्स ऑफ़ फ़ायर",
+    "hi_text": "“सपने वो नहीं हैं जो आप नींद में देखते हैं, सपने वो हैं जो आपको सोने नहीं देते।” — डॉ. ए. पी. जे. अब्दुल कलाम",
+    "en_label": "BOOK QUOTE • WINGS OF FIRE",
+    "en_text": "“Dream is not that which you see while sleeping; it is something that does not let you sleep.” — A. P. J. Abdul Kalam"
+  }
+]

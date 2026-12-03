@@ -298,3 +298,145 @@ class SupabaseStore:
         if any(stats.values()):
             log.info("Supabase %d-day retention cleanup: %s", retention_days, stats)
         return stats
+
+    def get_automation_state(self, key: str = "scheduler_state") -> dict[str, Any]:
+        """Fetch persistent automation state JSON from Supabase (returns {} if missing/disabled)."""
+        if not self.enabled:
+            return {}
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/automation_state",
+                headers=self._headers(),
+                params={"key": f"eq.{key}", "select": "value", "limit": "1"},
+                timeout=10,
+            )
+            if resp.status_code == 200 and resp.json():
+                val = resp.json()[0].get("value")
+                return val if isinstance(val, dict) else {}
+        except Exception as exc:
+            log.warning("Supabase get_automation_state failed: %s", exc)
+        return {}
+
+    def save_automation_state(self, value: dict[str, Any], key: str = "scheduler_state") -> None:
+        """Persist automation state JSON to Supabase."""
+        if not self.enabled:
+            return
+        try:
+            resp = requests.post(
+                f"{self.url}/rest/v1/automation_state",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "key"},
+                json={
+                    "key": key,
+                    "value": value,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                },
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.warning("Supabase save_automation_state HTTP %d: %s", resp.status_code, resp.text[:300])
+        except Exception as exc:
+            log.warning("Supabase save_automation_state error: %s", exc)
+
+    def get_recent_post_titles(self, language: str, limit: int = 80) -> list[str]:
+        """Return recent generated_posts headlines/titles for cross-outlet deduplication."""
+        if not self.enabled:
+            return []
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/generated_posts",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "select": "headline_top,headline_highlight",
+                    "order": "created_at.desc",
+                    "limit": str(limit),
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                titles: list[str] = []
+                for row in resp.json():
+                    combined = f"{row.get('headline_top', '')} {row.get('headline_highlight', '')}".strip()
+                    if combined:
+                        titles.append(combined)
+                return titles
+        except Exception as exc:
+            log.warning("Supabase get_recent_post_titles failed: %s", exc)
+        return []
+
+    def notify_admin_and_assigned_users(
+        self,
+        *,
+        title: str,
+        message: str,
+        severity: str = "error",
+        language: str | None = None,
+        consecutive_errors: int = 0,
+        metadata: dict[str, Any] | None = None,
+    ) -> int:
+        """Send persistent error notifications to all admins and admin-assigned users."""
+        if not self.enabled:
+            return 0
+        recipient_ids: set[str] = set()
+        try:
+            admin_resp = requests.get(
+                f"{self.url}/rest/v1/profiles",
+                headers=self._headers(),
+                params={"role": "eq.admin", "select": "id"},
+                timeout=10,
+            )
+            if admin_resp.status_code == 200:
+                for row in admin_resp.json():
+                    if row.get("id"):
+                        recipient_ids.add(str(row["id"]))
+
+            access_params: dict[str, str] = {
+                "or": "(can_run.eq.true,can_publish.eq.true)",
+                "select": "user_id,scraper_id",
+            }
+            if language in ("en", "hi"):
+                access_params["scraper_id"] = f"eq.news_{language}"
+            acc_resp = requests.get(
+                f"{self.url}/rest/v1/scraper_access",
+                headers=self._headers(),
+                params=access_params,
+                timeout=10,
+            )
+            if acc_resp.status_code == 200:
+                for row in acc_resp.json():
+                    if row.get("user_id"):
+                        recipient_ids.add(str(row["user_id"]))
+        except Exception as exc:
+            log.warning("Failed resolving notification recipients: %s", exc)
+
+        if not recipient_ids:
+            return 0
+
+        rows = [
+            {
+                "recipient_user_id": uid,
+                "severity": severity,
+                "title": title,
+                "message": message,
+                "language": language,
+                "consecutive_errors": consecutive_errors,
+                "metadata": metadata or {},
+            }
+            for uid in sorted(recipient_ids)
+        ]
+        try:
+            resp = requests.post(
+                f"{self.url}/rest/v1/notifications",
+                headers=self._headers({"Prefer": "return=minimal"}),
+                json=rows,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("Supabase notifications insert HTTP %d: %s", resp.status_code, resp.text[:300])
+                return 0
+            log.info("Sent %d persistent error notification(s) to admin & assigned users.", len(rows))
+            return len(rows)
+        except Exception as exc:
+            log.warning("Supabase notifications insert failed: %s", exc)
+            return 0

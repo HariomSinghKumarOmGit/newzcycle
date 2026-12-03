@@ -5,6 +5,7 @@ import Link from "next/link";
 import { getBrowserSupabase } from "@/lib/supabase";
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Flame,
   Image as ImageIcon,
@@ -79,6 +80,16 @@ type GitHubRunStatus = {
   updated_at: string;
 };
 type AccessRow = { user_id: string; scraper_id: string; can_run: boolean; can_publish: boolean };
+type NotificationItem = {
+  id: string;
+  severity: "info" | "warning" | "error" | "critical";
+  title: string;
+  message: string;
+  language: string | null;
+  consecutive_errors: number;
+  is_read: boolean;
+  created_at: string;
+};
 
 export default function DashboardPage() {
   const supabase = useMemo(() => getBrowserSupabase(), []);
@@ -100,6 +111,7 @@ export default function DashboardPage() {
   const [scrapers, setScrapers] = useState<{ id: string; name: string; language: string }[]>([]);
   const [accessRows, setAccessRows] = useState<AccessRow[]>([]);
   const [igAccounts, setIgAccounts] = useState<IgAccount[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [tokenInputs, setTokenInputs] = useState<Record<string, { uid: string; token: string }>>({});
 
   const [busy, setBusy] = useState(false);
@@ -226,12 +238,13 @@ export default function DashboardPage() {
           return;
         }
 
-        const [{ data: prof }, { data: st }, { data: gp }, { data: pr }, trigRes] = await Promise.all([
+        const [{ data: prof }, { data: st }, { data: gp }, { data: pr }, trigRes, notifRes] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", userId).single(),
           supabase.from("stories").select("*").order("scraped_at", { ascending: false }).limit(40),
           supabase.from("generated_posts").select("*").order("created_at", { ascending: false }).limit(40),
           supabase.from("pipeline_runs").select("*").order("started_at", { ascending: false }).limit(12),
           safeApiFetch("/api/trigger", {}, activeToken),
+          safeApiFetch("/api/notifications", {}, activeToken),
         ]);
 
         // If session was invalidated during this fetch, do not re-populate profile
@@ -247,6 +260,10 @@ export default function DashboardPage() {
           const trigJson = await trigRes.json().catch(() => null);
           if (trigJson?.dispatcher) setDispatcherType(trigJson.dispatcher);
           if (trigJson?.github_run !== undefined) setGithubRun(trigJson.github_run);
+        }
+        if (notifRes && notifRes.ok) {
+          const notifJson = await notifRes.json().catch(() => null);
+          if (notifJson?.notifications) setNotifications(notifJson.notifications);
         }
         setLastSyncedAt(new Date().toLocaleTimeString());
 
@@ -318,6 +335,9 @@ export default function DashboardPage() {
         return;
       }
       setSessionToken(session.access_token);
+      if (event === "SIGNED_IN" && session.user?.id) {
+        loadData(session.access_token, session.user.id, true);
+      }
     });
 
     return () => {
@@ -356,6 +376,7 @@ export default function DashboardPage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "pipeline_runs" }, scheduleRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "ig_accounts" }, scheduleRefresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "scraper_access" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications" }, scheduleRefresh)
       .subscribe();
 
     const intervalMs = hasRunningPipeline || Date.now() < recentTriggerUntil ? 4000 : 15000;
@@ -386,10 +407,17 @@ export default function DashboardPage() {
     e.preventDefault();
     if (!supabase) return;
     setAuthMsg("");
+    const siteUrl =
+      process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ||
+      (typeof window !== "undefined" ? window.location.origin : undefined);
     const fn =
       authMode === "signin"
         ? supabase.auth.signInWithPassword({ email, password })
-        : supabase.auth.signUp({ email, password });
+        : supabase.auth.signUp({
+            email,
+            password,
+            options: siteUrl ? { emailRedirectTo: siteUrl } : undefined,
+          });
     const { data, error } = await fn;
     if (error) {
       setAuthMsg(error.message);
@@ -441,6 +469,24 @@ export default function DashboardPage() {
       }),
     });
     if (profile) loadData(sessionToken, profile.id, true);
+  }
+
+  async function markNotificationRead(id: string) {
+    await safeApiFetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+  }
+
+  async function markAllNotificationsRead() {
+    await safeApiFetch("/api/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mark_all: true }),
+    });
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
   }
 
   async function saveIgAccount(acc: IgAccount) {
@@ -791,6 +837,37 @@ export default function DashboardPage() {
         <div style={{ marginTop: 14, padding: "10px 14px", borderRadius: 10, background: "#171d29", border: "1px solid #323d52", fontSize: 13, color: "#facc15" }}>
           {statusBanner}
         </div>
+      )}
+
+      {notifications.some((n) => !n.is_read) && (
+        <section style={{ marginTop: 14, padding: "12px 16px", borderRadius: 12, background: "#2a1215", border: "1px solid #9f1239", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 800, fontSize: 13, color: "#fda4af" }}>
+              <AlertTriangle size={16} /> Persistent Automation Alerts ({notifications.filter((n) => !n.is_read).length})
+            </div>
+            <button
+              onClick={markAllNotificationsRead}
+              style={{ fontSize: 11, fontWeight: 700, padding: "4px 10px", borderRadius: 6, border: "1px solid #fb7185", background: "transparent", color: "#fecdd3", cursor: "pointer" }}
+            >
+              Mark All Read
+            </button>
+          </div>
+          {notifications.filter((n) => !n.is_read).slice(0, 4).map((n) => (
+            <div key={n.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, padding: "8px 10px", borderRadius: 8, background: "rgba(0,0,0,0.28)" }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#fff" }}>{n.title}</div>
+                <div style={{ fontSize: 11, color: "#fecdd3", marginTop: 2 }}>{n.message}</div>
+                <div style={{ fontSize: 10, color: "#fda4af", marginTop: 3 }}>{new Date(n.created_at).toLocaleString()}</div>
+              </div>
+              <button
+                onClick={() => markNotificationRead(n.id)}
+                style={{ fontSize: 11, padding: "3px 8px", borderRadius: 6, border: "1px solid #4c1d24", background: "#1f1215", color: "#fda4af", cursor: "pointer", whiteSpace: "nowrap" }}
+              >
+                Dismiss
+              </button>
+            </div>
+          ))}
+        </section>
       )}
 
       <nav style={{ display: "flex", gap: 10, marginTop: 18, marginBottom: 20 }}>

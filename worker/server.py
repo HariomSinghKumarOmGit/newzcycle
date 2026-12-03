@@ -3,28 +3,106 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import threading
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from config import get_settings
+from config import Settings, get_settings
+from music_and_reel import ensure_music_bank
 from news_extractor import scrape_news_profile
-from pipeline import run_cycle
+from pipeline import _load_automation_state, run_cycle
 from post_renderer import TEMPLATES
+from supabase_store import SupabaseStore
 
-app = FastAPI(title="IGnews Automator Worker", version="2.0.0")
+log = logging.getLogger("ignews.server")
+
+_run_lock = threading.Lock()
+_scheduler_stop = threading.Event()
+_scheduler_thread: threading.Thread | None = None
+_scheduler_status: dict[str, Any] = {
+    "enabled": False,
+    "last_slot": "",
+    "last_run_at": "",
+    "last_error": "",
+}
+
+
+def _local_now(cfg: Settings) -> datetime:
+    try:
+        return datetime.now(ZoneInfo(cfg.schedule_timezone))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+
+def _scheduler_loop() -> None:
+    """Run the news pipeline every hour from 4 AM to 11 PM (Asia/Kolkata)."""
+    log.info("Hourly scheduler thread started (4 AM - 11 PM).")
+    while not _scheduler_stop.is_set():
+        try:
+            cfg = get_settings()
+            now_local = _local_now(cfg)
+            slot = now_local.strftime("%Y-%m-%d-%H")
+            in_window = cfg.schedule_start_hour <= now_local.hour <= cfg.schedule_end_hour
+
+            if in_window and now_local.minute <= 2 and _scheduler_status["last_slot"] != slot:
+                if _run_lock.acquire(blocking=False):
+                    try:
+                        _scheduler_status["last_slot"] = slot
+                        _scheduler_status["last_run_at"] = now_local.isoformat()
+                        _scheduler_status["last_error"] = ""
+                        log.info("Scheduler triggering hourly cycle for slot %s", slot)
+                        run_cycle(
+                            languages=("en", "hi"),
+                            posts_per_language=cfg.posts_per_cycle,
+                            publish=True,
+                            template_mode="auto",
+                        )
+                    except Exception as exc:
+                        _scheduler_status["last_error"] = str(exc)
+                        log.exception("Scheduled cycle failed for slot %s: %s", slot, exc)
+                    finally:
+                        _run_lock.release()
+        except Exception as exc:
+            _scheduler_status["last_error"] = str(exc)
+            log.warning("Scheduler loop tick error: %s", exc)
+
+        _scheduler_stop.wait(20.0)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _scheduler_thread
+    cfg = get_settings()
+    try:
+        ensure_music_bank(cfg.music_dir)
+    except Exception as exc:
+        log.warning("Music bank pre-generation skipped: %s", exc)
+
+    if cfg.auto_scheduler_enabled:
+        _scheduler_status["enabled"] = True
+        _scheduler_stop.clear()
+        _scheduler_thread = threading.Thread(target=_scheduler_loop, name="ignews-hourly-scheduler", daemon=True)
+        _scheduler_thread.start()
+    yield
+    _scheduler_stop.set()
+
+
+app = FastAPI(title="IGnews Automator Worker", version="2.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
-_run_lock = threading.Lock()
 
 
 class TriggerRequest(BaseModel):
@@ -65,6 +143,27 @@ def health() -> dict[str, Any]:
         "gemini_configured": bool(cfg.gemini_api_key),
         "groq_configured": bool(cfg.groq_api_key),
         "busy": _run_lock.locked(),
+        "scheduler_enabled": cfg.auto_scheduler_enabled,
+        "schedule_window": f"{cfg.schedule_start_hour:02d}:00-{cfg.schedule_end_hour:02d}:00 {cfg.schedule_timezone}",
+        "morning_post_hour": cfg.morning_post_hour,
+    }
+
+
+@app.get("/scheduler/status")
+def scheduler_status() -> dict[str, Any]:
+    cfg = get_settings()
+    store = SupabaseStore(cfg)
+    state = _load_automation_state(cfg, store)
+    now_local = _local_now(cfg)
+    return {
+        "ok": True,
+        "now_local": now_local.isoformat(),
+        "scheduler": _scheduler_status,
+        "schedule_start_hour": cfg.schedule_start_hour,
+        "schedule_end_hour": cfg.schedule_end_hour,
+        "morning_post_hour": cfg.morning_post_hour,
+        "posts_per_cycle": cfg.posts_per_cycle,
+        "automation_state": state,
     }
 
 

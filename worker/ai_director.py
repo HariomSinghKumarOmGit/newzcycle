@@ -398,12 +398,52 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
     }
 
 
+SHAYARI_BOOK_FILE = Path(__file__).resolve().parent / "data" / "shayari_book_data.json"
+
+
+def load_shayari_book_data(data_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Load pre-documented book & Shayari entries in sequential order."""
+    path = (data_dir / "shayari_book_data.json") if data_dir else SHAYARI_BOOK_FILE
+    if path.exists():
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(rows, list) and rows:
+                return rows
+        except Exception as exc:
+            log.warning("Failed reading shayari_book_data.json: %s", exc)
+    return []
+
+
+def get_sequential_shayari(
+    language: str,
+    index: int = 0,
+    data_dir: Path | None = None,
+) -> tuple[str, str, dict[str, Any]]:
+    """Return (label, text, entry_meta) for the given sequential daily index."""
+    entries = load_shayari_book_data(data_dir)
+    if entries:
+        entry = entries[index % len(entries)]
+        if language == "hi":
+            label = str(entry.get("hi_label") or "शायरी • पुस्तक अंश")
+            text = str(entry.get("hi_text") or "")
+        else:
+            label = str(entry.get("en_label") or "BOOK SHAYARI")
+            text = str(entry.get("en_text") or "")
+        return label, text, entry
+
+    bank = SHAYARI_BANK_HI if language == "hi" else SHAYARI_BANK_EN
+    sh_label, sh_text = bank[index % len(bank)]
+    return sh_label, sh_text, {"id": (index % len(bank)) + 1, "author": "", "book": ""}
+
+
 def enrich_brief_for_edition(
     brief: dict[str, Any],
     story: dict[str, Any],
     stories_pool: list[dict[str, Any]],
     language: str,
     cycle_index: int = 0,
+    shayari_index: int | None = None,
+    data_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Attach companion story, 1-line international brief, and famous Indian Shayari."""
     out = dict(brief)
@@ -453,10 +493,12 @@ def enrich_brief_for_edition(
         intl_line = "Global trade & diplomatic talks headline key international developments today."
     out.setdefault("intl_one_liner", intl_line)
 
-    bank = SHAYARI_BANK_HI if language == "hi" else SHAYARI_BANK_EN
-    sh_label, sh_text = bank[cycle_index % len(bank)]
+    sh_idx = shayari_index if shayari_index is not None else cycle_index
+    sh_label, sh_text, sh_meta = get_sequential_shayari(language=language, index=sh_idx, data_dir=data_dir)
     out.setdefault("shayari_label", sh_label)
     out.setdefault("shayari_text", sh_text)
+    out.setdefault("shayari_book", str(sh_meta.get("book") or ""))
+    out.setdefault("shayari_author", str(sh_meta.get("author") or ""))
     return out
 
 

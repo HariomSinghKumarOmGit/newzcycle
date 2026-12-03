@@ -5,10 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import requests
 
 from ai_director import (
     download_image_as_data_uri,
@@ -36,13 +40,54 @@ logging.basicConfig(
 log = logging.getLogger("ignews.pipeline")
 
 
-def _select_auto_template(picked: int, cycle_index: int) -> str:
-    """Morning IST (05:00-10:59) opens with ZENNEWS Broadsheet; later hours use Regular/Tweet/Spotlight."""
-    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-    if 5 <= ist_now.hour < 11 and picked == 0:
+def _now_local(cfg: Settings) -> datetime:
+    try:
+        return datetime.now(ZoneInfo(cfg.schedule_timezone))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=5, minutes=30)))
+
+
+def _select_auto_template(
+    picked: int,
+    lang: str,
+    now_local: datetime,
+    cfg: Settings,
+    state: dict[str, Any],
+) -> str:
+    """Morning template ONLY once per day at 7 AM; all other posts & hours use regular_news."""
+    today_str = now_local.strftime("%Y-%m-%d")
+    last_morning = state.get("last_morning_date") or {}
+    if (
+        now_local.hour == cfg.morning_post_hour
+        and picked == 0
+        and last_morning.get(lang) != today_str
+    ):
         return "morning_zennews"
-    later_cycle = ("regular_news", "tweet_news", "breaking_spotlight")
-    return later_cycle[cycle_index % len(later_cycle)]
+    return "regular_news"
+
+
+def _normalize_title(title: str) -> str:
+    cleaned = re.sub(r"\s*[-|]\s*(?:Times of India|Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times).*$", "", title or "", flags=re.IGNORECASE)
+    return re.sub(r"[^a-z0-9\u0900-\u097f\s]+", " ", cleaned.lower()).strip()
+
+
+def _is_duplicate_title(title: str, seen_titles: list[str]) -> bool:
+    norm = _normalize_title(title)
+    if not norm:
+        return False
+    tokens = set(norm.split())
+    for prev in seen_titles:
+        pnorm = _normalize_title(prev)
+        if not pnorm:
+            continue
+        if norm == pnorm:
+            return True
+        ptokens = set(pnorm.split())
+        if tokens and ptokens:
+            overlap = len(tokens & ptokens) / max(len(tokens | ptokens), 1)
+            if overlap >= 0.72:
+                return True
+    return False
 
 
 def _load_local_ledger(path: Path) -> set[str]:
@@ -58,6 +103,124 @@ def _load_local_ledger(path: Path) -> set[str]:
 def _save_local_ledger(path: Path, processed: set[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(sorted(processed)[-500:], indent=2), encoding="utf-8")
+
+
+def _load_local_titles(path: Path) -> dict[str, list[str]]:
+    if not path.exists():
+        return {"en": [], "hi": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {"en": list(data.get("en", [])), "hi": list(data.get("hi", []))}
+    except Exception:
+        pass
+    return {"en": [], "hi": []}
+
+
+def _save_local_titles(path: Path, titles_by_lang: dict[str, list[str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    trimmed = {k: v[-100:] for k, v in titles_by_lang.items()}
+    path.write_text(json.dumps(trimmed, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_automation_state(cfg: Settings, store: SupabaseStore) -> dict[str, Any]:
+    default_state: dict[str, Any] = {
+        "shayari_index": 0,
+        "last_morning_date": {},
+        "last_shayari_advance_date": "",
+        "music_index": 0,
+        "consecutive_error_runs": 0,
+        "last_error_notified_at": "",
+        "last_run_at": "",
+        "last_run_status": "",
+    }
+    local_path = cfg.output_dir / ".automation_state.json"
+    local_state: dict[str, Any] = {}
+    if local_path.exists():
+        try:
+            loaded = json.loads(local_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                local_state = loaded
+        except Exception:
+            pass
+    remote_state = store.get_automation_state() if store.enabled else {}
+    merged = {**default_state, **local_state, **remote_state}
+    if not isinstance(merged.get("last_morning_date"), dict):
+        merged["last_morning_date"] = {}
+    return merged
+
+
+def _save_automation_state(cfg: Settings, store: SupabaseStore, state: dict[str, Any]) -> None:
+    local_path = cfg.output_dir / ".automation_state.json"
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    if store.enabled:
+        store.save_automation_state(state)
+
+
+def _record_local_alert(cfg: Settings, alert: dict[str, Any]) -> None:
+    alert_path = cfg.output_dir / ".alerts.json"
+    alert_path.parent.mkdir(parents=True, exist_ok=True)
+    existing: list[dict[str, Any]] = []
+    if alert_path.exists():
+        try:
+            data = json.loads(alert_path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                existing = data
+        except Exception:
+            pass
+    existing.insert(0, alert)
+    alert_path.write_text(json.dumps(existing[:50], indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _dispatch_persistent_error_alert(
+    cfg: Settings,
+    store: SupabaseStore,
+    state: dict[str, Any],
+    errors: list[str],
+    languages: tuple[str, ...],
+) -> None:
+    streak = int(state.get("consecutive_error_runs", 0))
+    title = f"ZENNEWS Automation Alert: {streak} Consecutive Error Run(s)"
+    preview = " | ".join(errors[:3])[:400]
+    message = (
+        f"Persistent pipeline errors detected across {streak} consecutive run(s). "
+        f"Languages: {', '.join(languages)}. Latest errors: {preview}"
+    )
+    meta = {
+        "languages": list(languages),
+        "error_count": len(errors),
+        "errors": errors[:10],
+        "consecutive_error_runs": streak,
+    }
+    sent_count = store.notify_admin_and_assigned_users(
+        title=title,
+        message=message,
+        severity="critical" if streak >= 3 else "error",
+        language=languages[0] if len(languages) == 1 else None,
+        consecutive_errors=streak,
+        metadata=meta,
+    )
+    _record_local_alert(
+        cfg,
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "title": title,
+            "message": message,
+            "sent_to_supabase_users": sent_count,
+            "metadata": meta,
+        },
+    )
+    if cfg.admin_alert_webhook_url:
+        try:
+            requests.post(
+                cfg.admin_alert_webhook_url,
+                json={"title": title, "message": message, **meta},
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("Admin alert webhook failed: %s", exc)
+    state["last_error_notified_at"] = datetime.now(timezone.utc).isoformat()
 
 
 def run_cycle(
@@ -78,7 +241,11 @@ def run_cycle(
     log.info("Starting cycle (supabase_enabled=%s, langs=%s, limit=%d, publish=%s)", store.enabled, languages, limit, publish)
 
     ledger_path = cfg.output_dir / ".processed_ids.json"
+    titles_path = cfg.output_dir / ".processed_titles.json"
     local_processed = _load_local_ledger(ledger_path)
+    local_titles = _load_local_titles(titles_path)
+    state = _load_automation_state(cfg, store)
+    now_local = _now_local(cfg)
 
     run_started = datetime.now(timezone.utc).isoformat()
     run_id = store.start_pipeline_run(
@@ -88,7 +255,7 @@ def run_cycle(
             "processed_count": 0,
             "error_count": 0,
             "status": "running",
-            "details": {"template": template_mode, "publish": publish},
+            "details": {"template": template_mode, "publish": publish, "local_hour": now_local.hour},
         }
     )
     results: list[dict[str, Any]] = []
@@ -108,6 +275,9 @@ def run_cycle(
             carousel=carousel,
             carousel_style=carousel_style,
             local_processed=local_processed,
+            local_titles=local_titles,
+            state=state,
+            now_local=now_local,
             results=results,
             errors=errors,
         )
@@ -118,12 +288,29 @@ def run_cycle(
 
     if not store.enabled:
         _save_local_ledger(ledger_path, local_processed)
+    _save_local_titles(titles_path, local_titles)
+
+    if errors and (len(results) == 0 or len(errors) >= 2):
+        state["consecutive_error_runs"] = int(state.get("consecutive_error_runs", 0)) + 1
+    elif len(results) > 0 and not errors:
+        state["consecutive_error_runs"] = 0
+
+    state["last_run_at"] = datetime.now(timezone.utc).isoformat()
+    state["last_run_status"] = "partial_error" if errors and results else ("failed" if errors else "success")
+
+    if int(state.get("consecutive_error_runs", 0)) >= cfg.persistent_error_threshold and errors:
+        _dispatch_persistent_error_alert(cfg, store, state, errors, languages)
+
+    _save_automation_state(cfg, store, state)
 
     summary = {
         "started_at": run_started,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "processed_count": len(results),
         "error_count": len(errors),
+        "consecutive_error_runs": state.get("consecutive_error_runs", 0),
+        "shayari_index": state.get("shayari_index", 0),
+        "music_index": state.get("music_index", 0),
         "errors": errors,
         "results": results,
     }
@@ -135,8 +322,8 @@ def run_cycle(
             "languages": list(languages),
             "processed_count": len(results),
             "error_count": len(errors),
-            "status": "partial_error" if errors and results else ("failed" if errors else "success"),
-            "details": {"errors": errors[:10]},
+            "status": state["last_run_status"],
+            "details": {"errors": errors[:10], "consecutive_error_runs": state.get("consecutive_error_runs", 0)},
         },
     )
     store.cleanup_old_data(retention_days=2)
@@ -157,10 +344,14 @@ def _execute_cycle_languages(
     carousel: bool,
     carousel_style: str,
     local_processed: set[str],
+    local_titles: dict[str, list[str]],
+    state: dict[str, Any],
+    now_local: datetime,
     results: list[dict[str, Any]],
     errors: list[str],
 ) -> None:
     """Run scraping, AI generation, 9:16 rendering, and optional IG publishing per language."""
+    today_str = now_local.strftime("%Y-%m-%d")
     with StudioRenderer() as renderer:
         for lang in languages:
             log.info("=== Starting cycle for language=%s ===", lang)
@@ -170,11 +361,10 @@ def _execute_cycle_languages(
                     stories = json.loads(cached_json.read_text(encoding="utf-8"))
                     for st in stories:
                         st["language"] = lang
-                    # Still enrich images if cached JSON predates image extraction
                     from news_extractor import enrich_story_images
-                    enrich_story_images(stories, max_fetch=min(10, len(stories)))
+                    enrich_story_images(stories, max_fetch=min(12, len(stories)))
                 else:
-                    stories = scrape_news_profile(language=lang, top_count=12)
+                    stories = scrape_news_profile(language=lang, top_count=20)
                     cfg.extracted_dir.mkdir(parents=True, exist_ok=True)
                     (cfg.extracted_dir / f"news_{lang}_latest.json").write_text(
                         json.dumps(stories, indent=2, ensure_ascii=False),
@@ -193,6 +383,10 @@ def _execute_cycle_languages(
                 else ""
             )
 
+            seen_titles: list[str] = list(local_titles.get(lang, []))
+            if store.enabled:
+                seen_titles.extend(store.get_recent_post_titles(lang, limit=80))
+
             picked = 0
             skipped = 0
             for idx, story in enumerate(stories):
@@ -200,6 +394,7 @@ def _execute_cycle_languages(
                     break
 
                 sid = str(story.get("story_id") or "")
+                story_title = str(story.get("title") or "")
                 dedupe_key = f"{lang}:{sid}"
                 if not sid:
                     continue
@@ -210,13 +405,36 @@ def _execute_cycle_languages(
                     if not store.enabled and dedupe_key in local_processed:
                         skipped += 1
                         continue
+                    if _is_duplicate_title(story_title, seen_titles):
+                        log.info("[%s] Skipping duplicate news headline: %s", lang, story_title[:80])
+                        skipped += 1
+                        continue
 
                 try:
+                    tpl_override = (
+                        template_mode
+                        if template_mode in TEMPLATES
+                        else _select_auto_template(picked, lang, now_local, cfg, state)
+                    )
+                    shayari_idx = int(state.get("shayari_index", 0))
+                    music_idx = int(state.get("music_index", 0))
+
                     store.upsert_story(story)
                     brief = generate_post_brief(story, language=lang, settings=cfg)
                     brief = enrich_brief_for_edition(
-                        brief, story, stories, language=lang, cycle_index=idx + picked
+                        brief,
+                        story,
+                        stories,
+                        language=lang,
+                        cycle_index=idx + picked,
+                        shayari_index=shayari_idx,
+                        data_dir=cfg.data_dir,
                     )
+                    if tpl_override == "morning_zennews" and brief.get("shayari_text"):
+                        sh_line = f"{brief.get('shayari_label', 'SHAYARI')}: {brief['shayari_text']}"
+                        if sh_line not in str(brief.get("caption") or ""):
+                            brief["caption"] = f"{brief['caption']}\n\n{sh_line}".strip()
+
                     news_photo_uri = download_image_as_data_uri(str(story.get("image_url") or ""))
                     second_photo_uri = download_image_as_data_uri(str(brief.get("second_image_url") or ""))
                     char_uri, char_provider = generate_character_asset(
@@ -243,11 +461,6 @@ def _execute_cycle_languages(
                         c_style = "magazine"
                     else:
                         c_style = carousel_style
-                    tpl_override = (
-                        template_mode
-                        if template_mode in TEMPLATES
-                        else _select_auto_template(picked, idx + picked)
-                    )
 
                     if is_carousel:
                         carousel_slides = renderer.render_carousel_assets(
@@ -302,9 +515,10 @@ def _execute_cycle_languages(
                         music_dir=cfg.music_dir,
                         out_mp4=reel_mp4_path,
                         pillar=brief["pillar"],
-                        cycle_index=idx + picked,
+                        cycle_index=music_idx,
                         duration_seconds=cfg.reel_duration_seconds,
                     )
+                    state["music_index"] = music_idx + 1
 
                     post_public_url = ""
                     reel_public_url = ""
@@ -384,6 +598,14 @@ def _execute_cycle_languages(
                     }
                     store.save_generated_post(record)
                     local_processed.add(dedupe_key)
+                    if story_title:
+                        seen_titles.append(story_title)
+                        local_titles.setdefault(lang, []).append(story_title)
+                    if render_out["template"] == "morning_zennews":
+                        state.setdefault("last_morning_date", {})[lang] = today_str
+                        if state.get("last_shayari_advance_date") != today_str:
+                            state["last_shayari_advance_date"] = today_str
+                            state["shayari_index"] = shayari_idx + 1
                     results.append(record)
                     picked += 1
                     log.info(

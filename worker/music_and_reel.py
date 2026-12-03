@@ -91,26 +91,45 @@ def _synthesize_wav_bed(out_wav: Path, mood: str, duration: float = 12.0, sample
     return out_wav
 
 
-def select_music_track(music_dir: Path, pillar: str, cycle_index: int = 0) -> tuple[Path, str]:
-    """Pick a custom audio file from music_dir or synthesize a mood-matched royalty-free bed."""
-    mood = pillar if pillar in MOOD_PRESETS else "viral"
-    candidates: list[Path] = []
-    for sub in (music_dir / mood, music_dir):
-        if sub.exists() and sub.is_dir():
-            for p in sorted(sub.iterdir()):
-                if p.is_file() and p.suffix.lower() in AUDIO_EXTS and not p.name.startswith("."):
-                    candidates.append(p)
+MOOD_KEYS = ("politics", "breaking", "finance", "global", "viral")
 
-    if candidates:
-        chosen = candidates[cycle_index % len(candidates)]
+
+def ensure_music_bank(music_dir: Path) -> list[Path]:
+    """Ensure all 5 distinct royalty-free music beds exist in music_dir/generated."""
+    gen_dir = music_dir / "generated"
+    paths: list[Path] = []
+    for mood in MOOD_KEYS:
+        wav_path = gen_dir / f"bed_{mood}.wav"
+        if not wav_path.exists() or wav_path.stat().st_size < 10000:
+            log.info("Generating copyright-safe music bed for mood '%s'...", mood)
+            _synthesize_wav_bed(wav_path, mood=mood, duration=14.0)
+        paths.append(wav_path)
+    return paths
+
+
+def select_music_track(music_dir: Path, pillar: str, cycle_index: int = 0) -> tuple[Path, str]:
+    """Shift sequentially between 4-5 custom tracks or the 5 generated editorial music beds."""
+    custom_candidates: list[Path] = []
+    if music_dir.exists() and music_dir.is_dir():
+        for p in sorted(music_dir.iterdir()):
+            if p.is_file() and p.suffix.lower() in AUDIO_EXTS and not p.name.startswith("."):
+                custom_candidates.append(p)
+        for mood in MOOD_KEYS:
+            sub = music_dir / mood
+            if sub.exists() and sub.is_dir():
+                for p in sorted(sub.iterdir()):
+                    if p.is_file() and p.suffix.lower() in AUDIO_EXTS and not p.name.startswith("."):
+                        custom_candidates.append(p)
+
+    if custom_candidates:
+        # Rotate through up to 5 custom tracks in sequence
+        pool = custom_candidates[:5]
+        chosen = pool[cycle_index % len(pool)]
         return chosen, chosen.stem
 
-    gen_dir = music_dir / "generated"
-    wav_path = gen_dir / f"bed_{mood}.wav"
-    if not wav_path.exists() or wav_path.stat().st_size < 10000:
-        log.info("Generating copyright-safe music bed for mood '%s'...", mood)
-        _synthesize_wav_bed(wav_path, mood=mood, duration=14.0)
-
+    ensure_music_bank(music_dir)
+    mood = MOOD_KEYS[cycle_index % len(MOOD_KEYS)]
+    wav_path = music_dir / "generated" / f"bed_{mood}.wav"
     return wav_path, MOOD_PRESETS[mood]["name"]
 
 
