@@ -11,8 +11,8 @@ function secretsMatch(provided: string, expected: string): boolean {
 }
 
 function getAlignedIstSlot(now = new Date()): { slot: string; istHour: number } {
-  // IST = UTC+05:30; +15m aligns pre-hour triggers (e.g. 19:53 -> 20:00 slot)
-  const istAlignedMs = now.getTime() + (5 * 60 + 30 + 15) * 60_000;
+  // IST = UTC+05:30; +5m absorbs small pre-hour trigger jitter without shifting delayed runs into next hour
+  const istAlignedMs = now.getTime() + (5 * 60 + 30 + 5) * 60_000;
   const d = new Date(istAlignedMs);
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -126,7 +126,7 @@ async function handleCron(req: NextRequest) {
     return NextResponse.json({ ok: true, dispatcher: "worker", slot, ...data });
   }
 
-  const ghRepo = process.env.GITHUB_REPO?.trim();
+  const ghRepo = process.env.GITHUB_REPO?.trim() || "HariomSinghKumarOmGit/newzcycle";
   const ghToken = process.env.GITHUB_TOKEN?.trim();
   if (ghRepo && ghToken) {
     const ghRes = await fetch(

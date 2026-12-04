@@ -943,8 +943,10 @@ class StudioRenderer:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         page = self._browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
         try:
-            page.set_content(html_doc, wait_until="load", timeout=15000)
-            page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+            page.set_content(html_doc, wait_until="domcontentloaded", timeout=20000)
+            page.evaluate(
+                "() => document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 4000))]) : Promise.resolve()"
+            )
             page.wait_for_timeout(300)
             page.screenshot(path=str(out_path), type="png")
         finally:

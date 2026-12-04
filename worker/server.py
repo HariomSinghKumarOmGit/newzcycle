@@ -80,7 +80,7 @@ def _scheduler_loop() -> None:
 
             if (
                 in_window
-                and now_local.minute <= 15
+                and now_local.minute <= 20
                 and _scheduler_status["last_slot"] != slot
                 and attempts < 3
             ):

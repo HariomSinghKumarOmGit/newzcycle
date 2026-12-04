@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const ghRepo = process.env.GITHUB_REPO?.trim();
+  const ghRepo = process.env.GITHUB_REPO?.trim() || "HariomSinghKumarOmGit/newzcycle";
   const ghToken = process.env.GITHUB_TOKEN?.trim();
   if (ghRepo && ghToken) {
     try {
@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, dispatcher: "worker", ...data });
   }
 
-  const ghRepo = process.env.GITHUB_REPO?.trim();
+  const ghRepo = process.env.GITHUB_REPO?.trim() || "HariomSinghKumarOmGit/newzcycle";
   const ghToken = process.env.GITHUB_TOKEN?.trim();
   if (ghRepo && ghToken) {
     const ghRes = await fetch(

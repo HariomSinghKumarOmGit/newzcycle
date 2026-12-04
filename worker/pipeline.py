@@ -53,8 +53,8 @@ def _now_local(cfg: Settings) -> datetime:
 
 
 def _scheduled_slot(now_local: datetime, scheduled: bool) -> tuple[str, datetime]:
-    """Align scheduled pre-hour runs (e.g. :53 IST) with the target IST hour slot."""
-    effective = now_local + timedelta(minutes=15) if scheduled else now_local
+    """Align tiny pre-hour jitter (e.g. :55-:59) with the target IST hour without shifting delayed runs into next hour."""
+    effective = now_local + timedelta(minutes=5) if scheduled else now_local
     return effective.strftime("%Y-%m-%d-%H"), effective
 
 
@@ -65,16 +65,31 @@ def _select_auto_template(
     cfg: Settings,
     state: dict[str, Any],
 ) -> str:
-    """Morning template ONLY once per day at 7 AM; all other posts & hours use regular_news."""
+    """Morning template once per day at 7 AM (with 8 AM catch-up if 7 AM missed); all other posts use regular_news."""
     today_str = now_local.strftime("%Y-%m-%d")
     last_morning = state.get("last_morning_date") or {}
     if (
-        now_local.hour == cfg.morning_post_hour
+        cfg.morning_post_hour <= now_local.hour <= cfg.morning_post_hour + 1
         and picked == 0
         and last_morning.get(lang) != today_str
     ):
         return "morning_zennews"
     return "regular_news"
+
+
+def _is_ig_fatal_error(exc: Exception) -> bool:
+    low = str(exc).lower()
+    return any(
+        tok in low
+        for tok in (
+            "api access blocked",
+            "oauthexception",
+            "invalid oauth access token",
+            "error_subcode",
+            "application request limit",
+            "rate limit",
+        )
+    )
 
 
 def _normalize_title(title: str) -> str:
@@ -548,8 +563,11 @@ def _execute_cycle_languages(
             picked_ids: set[str] = set()
             picked = 0
             skipped = 0
+            ig_blocked = False
 
             for slot_idx, target_region in enumerate(target_regions):
+                if ig_blocked:
+                    break
                 # Partition eligible stories into target region first, fallback region second
                 preferred_pool: list[tuple[int, dict[str, Any]]] = []
                 fallback_pool: list[tuple[int, dict[str, Any]]] = []
@@ -856,6 +874,10 @@ def _execute_cycle_languages(
                         msg = f"[{lang}] Story {sid} failed: {exc}"
                         log.error(msg)
                         errors.append(msg)
+                        if _is_ig_fatal_error(exc):
+                            log.error("[%s] Instagram API blocked/throttled; stopping retries for this cycle.", lang)
+                            ig_blocked = True
+                            break
 
                 if not slot_done:
                     log.warning("[%s] Could not fill slot %d (%s)", lang, slot_idx + 1, target_region)
