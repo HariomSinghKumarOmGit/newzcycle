@@ -43,6 +43,24 @@ def resolve_ig_credentials(language: str, settings: Settings, store: SupabaseSto
     }
 
 
+def _inspect_token_expiry(token: str, app_id: str, app_secret: str) -> datetime | None:
+    """Query Meta /debug_token for exact expiration timestamp (returns None if unknown/never-expires)."""
+    try:
+        resp = requests.get(
+            f"{GRAPH_BASE}/debug_token",
+            params={"input_token": token, "access_token": f"{app_id}|{app_secret}"},
+            timeout=12,
+        )
+        if resp.status_code == 200:
+            data = resp.json().get("data") or {}
+            exp_ts = int(data.get("expires_at") or data.get("data_access_expires_at") or 0)
+            if exp_ts > 0:
+                return datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+    except Exception as exc:
+        log.debug("Meta debug_token lookup skipped: %s", exc)
+    return None
+
+
 def maybe_refresh_long_lived_token(
     creds: dict[str, Any],
     settings: Settings,
@@ -56,18 +74,29 @@ def maybe_refresh_long_lived_token(
         return token
 
     expires_raw = creds.get("token_expires_at")
-    should_refresh = False
+    exp_dt: datetime | None = None
     if expires_raw:
         try:
             exp_dt = datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
             if exp_dt.tzinfo is None:
                 exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-            if (exp_dt - datetime.now(timezone.utc)).days < 20:
-                should_refresh = True
         except Exception:
-            pass
+            exp_dt = None
+    else:
+        # Bootstrap expiration tracking when credentials come from env secrets and DB expiry is null
+        exp_dt = _inspect_token_expiry(token, settings.meta_app_id, settings.meta_app_secret)
 
+    should_refresh = bool(exp_dt is not None and (exp_dt - datetime.now(timezone.utc)).days < 20)
     if not should_refresh:
+        if not expires_raw and exp_dt is not None and creds.get("ig_user_id"):
+            store.upsert_ig_account(
+                creds["account_key"],
+                {
+                    "ig_user_id": creds["ig_user_id"],
+                    "access_token": token,
+                    "token_expires_at": exp_dt.isoformat(),
+                },
+            )
         return token
 
     try:

@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { authenticateRequest } from "@/lib/supabase";
+import { getCloudWorkerUrl } from "@/lib/worker-url";
 
 export async function GET(req: NextRequest) {
   const auth = await authenticateRequest(req);
@@ -8,7 +9,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
+  const workerUrl = getCloudWorkerUrl();
   if (workerUrl) {
     try {
       const res = await fetch(`${workerUrl}/health`, {
@@ -113,7 +114,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
+  const workerUrl = getCloudWorkerUrl();
   const workerSecret = process.env.WORKER_SECRET?.trim() || "";
 
   if (workerUrl) {

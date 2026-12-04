@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase";
+import { getCloudWorkerUrl } from "@/lib/worker-url";
 
 function secretsMatch(provided: string, expected: string): boolean {
   const a = Buffer.from(provided);
@@ -101,7 +102,7 @@ async function handleCron(req: NextRequest) {
     }
   }
 
-  const workerUrl = process.env.WORKER_URL?.trim().replace(/\/+$/, "");
+  const workerUrl = getCloudWorkerUrl();
   const workerSecret = process.env.WORKER_SECRET?.trim() || "";
   if (workerUrl) {
     const res = await fetch(`${workerUrl}/run-cycle`, {
