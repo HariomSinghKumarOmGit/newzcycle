@@ -2,11 +2,9 @@ name: IGnews Unattended Cloud Autopilot
 
 on:
   schedule:
-    # Every hour starting from 4:00 AM to 00:00 AM IST (:02 IST = :32 UTC, avoiding :00/:30 UTC cron congestion)
-    - cron: "2 4-23 * * *"
-      timezone: "Asia/Kolkata"
-    - cron: "2 0 * * *"
-      timezone: "Asia/Kolkata"
+    # Every hour from 4:00 AM to 00:00 AM IST (:02 IST = :32 UTC; GitHub Actions cron is UTC-only)
+    - cron: "32 22-23 * * *"
+    - cron: "32 0-18 * * *"
     # 2nd Tuesday of the month Carousel check (05:00 UTC = 10:30 AM IST every Tuesday; job runs only on days 8-14)
     - cron: "0 5 * * 2"
   repository_dispatch:
