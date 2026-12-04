@@ -7,6 +7,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Flame,
   Image as ImageIcon,
   LogOut,
@@ -17,6 +18,33 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+
+const UI_AUTOPILOT_ENABLED_KEY = "ignews_ui_autopilot_enabled";
+const UI_AUTOPILOT_LAST_SLOT_KEY = "ignews_ui_autopilot_last_slot";
+
+function getIstSlotInfo(now = new Date()): {
+  slot: string;
+  istHour: number;
+  istMinute: number;
+  inWindow: boolean;
+  nextRunLabel: string;
+} {
+  // IST = UTC + 05:30
+  const istMs = now.getTime() + (5 * 60 + 30) * 60_000;
+  const d = new Date(istMs);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const istHour = d.getUTCHours();
+  const istMinute = d.getUTCMinutes();
+  const hh = String(istHour).padStart(2, "0");
+  const slot = `${yyyy}-${mm}-${dd}-${hh}`;
+  // Active window: 4:00 AM through 00:00 AM (hours 4..23 and 0; quiet hours 1, 2, 3)
+  const inWindow = istHour >= 4 || istHour === 0;
+  const nextHour = istHour >= 1 && istHour < 4 ? 4 : (istHour + 1) % 24;
+  const nextRunLabel = `${String(nextHour).padStart(2, "0")}:00 IST`;
+  return { slot, istHour, istMinute, inWindow, nextRunLabel };
+}
 
 type Profile = { id: string; email: string; full_name: string; role: "admin" | "editor" | "viewer" };
 type Story = {
@@ -122,8 +150,12 @@ export default function DashboardPage() {
   const [showStatus, setShowStatus] = useState(false);
   const [githubRun, setGithubRun] = useState<GitHubRunStatus | null>(null);
   const [dispatcherType, setDispatcherType] = useState<string>("");
+  const [uiAutoPilot, setUiAutoPilot] = useState<boolean>(true);
+  const [lastAutoSlot, setLastAutoSlot] = useState<string>("");
+  const [istClock, setIstClock] = useState(() => getIstSlotInfo());
   const fetchingRef = useRef(false);
   const lastAdminSyncRef = useRef<number>(0);
+  const lastAutoAttemptMsRef = useRef<number>(0);
   const refreshPromiseRef = useRef<Promise<{ token: string; transientError: boolean }> | null>(null);
 
   const refreshSessionSingle = useCallback(async (): Promise<{ token: string; transientError: boolean }> => {
@@ -431,30 +463,129 @@ export default function DashboardPage() {
     }
   }
 
-  async function triggerPipeline(publish: boolean) {
-    if (!sessionToken) return;
-    setBusy(true);
-    setStatusBanner("Dispatching cloud news extraction, AI art & Reel music pipeline...");
-    try {
-      const res = await safeApiFetch("/api/trigger", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lang: langFilter, count: 2, publish, template: triggerTemplate }),
-      });
-      if (!res) throw new Error("Request timed out or session expired");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Trigger failed");
-      setStatusBanner(`Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"} — auto-updating live`);
-      setRecentTriggerUntil(Date.now() + 90000);
-      if (profile) {
-        loadData(sessionToken, profile.id);
+  const triggerPipeline = useCallback(
+    async (publish: boolean, isAutoPilot = false) => {
+      if (!sessionToken) return;
+      const { slot, istHour } = getIstSlotInfo();
+      setBusy(true);
+      setStatusBanner(
+        isAutoPilot
+          ? `UI Auto-Pilot (${String(istHour).padStart(2, "0")}:00 IST): Dispatching hourly pipeline...`
+          : "Dispatching cloud news extraction, AI art & Reel music pipeline..."
+      );
+      try {
+        const res = await safeApiFetch("/api/trigger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lang: langFilter, count: 2, publish, template: triggerTemplate }),
+        });
+        if (!res) throw new Error("Request timed out or session expired");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Trigger failed");
+        setLastAutoSlot(slot);
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(UI_AUTOPILOT_LAST_SLOT_KEY, slot);
+        }
+        setStatusBanner(
+          isAutoPilot
+            ? `UI Auto-Pilot (${String(istHour).padStart(2, "0")}:00 IST) triggered via ${data.dispatcher}: ${data.status || "queued"} — auto-updating live`
+            : `Pipeline triggered via ${data.dispatcher}: ${data.status || "queued"} — auto-updating live`
+        );
+        setRecentTriggerUntil(Date.now() + 90000);
+        if (profile) {
+          loadData(sessionToken, profile.id);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to trigger worker";
+        setStatusBanner(isAutoPilot ? `UI Auto-Pilot error: ${msg}` : msg);
+      } finally {
+        setBusy(false);
       }
-    } catch (err) {
-      setStatusBanner(err instanceof Error ? err.message : "Failed to trigger worker");
-    } finally {
-      setBusy(false);
+    },
+    [sessionToken, safeApiFetch, langFilter, triggerTemplate, profile, loadData]
+  );
+
+  // Hydrate UI-only Auto-Pilot settings from localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedEnabled = window.localStorage.getItem(UI_AUTOPILOT_ENABLED_KEY);
+    if (savedEnabled !== null) {
+      setUiAutoPilot(savedEnabled === "true");
     }
-  }
+    const savedSlot = window.localStorage.getItem(UI_AUTOPILOT_LAST_SLOT_KEY);
+    if (savedSlot) {
+      setLastAutoSlot(savedSlot);
+    }
+  }, []);
+
+  const toggleUiAutoPilot = useCallback(() => {
+    setUiAutoPilot((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(UI_AUTOPILOT_ENABLED_KEY, String(next));
+      }
+      return next;
+    });
+  }, []);
+
+  const autoPilotStateRef = useRef({
+    busy,
+    hasRunningPipeline,
+    runs,
+    lastAutoSlot,
+    triggerPipeline,
+  });
+  autoPilotStateRef.current = {
+    busy,
+    hasRunningPipeline,
+    runs,
+    lastAutoSlot,
+    triggerPipeline,
+  };
+
+  // UI-only hourly scheduler: runs every hour from 4:00 AM to 00:00 AM IST while dashboard is open
+  useEffect(() => {
+    if (!sessionToken || !profile?.id) return;
+
+    const checkAndRunHourly = () => {
+      const info = getIstSlotInfo();
+      setIstClock(info);
+      if (!uiAutoPilot || !info.inWindow) return;
+
+      const state = autoPilotStateRef.current;
+      if (state.busy || state.hasRunningPipeline) return;
+      if (state.lastAutoSlot === info.slot) return;
+
+      const latestRun = state.runs[0];
+      if (latestRun?.started_at) {
+        const latestRunSlot = getIstSlotInfo(new Date(latestRun.started_at)).slot;
+        if (latestRunSlot === info.slot) {
+          setLastAutoSlot(info.slot);
+          if (typeof window !== "undefined") {
+            window.localStorage.setItem(UI_AUTOPILOT_LAST_SLOT_KEY, info.slot);
+          }
+          return;
+        }
+      }
+
+      // Cooldown of 5 minutes between failed auto-attempts so we don't spam on transient errors
+      if (Date.now() - lastAutoAttemptMsRef.current < 5 * 60_000) return;
+      lastAutoAttemptMsRef.current = Date.now();
+      state.triggerPipeline(true, true);
+    };
+
+    checkAndRunHourly();
+    const timer = setInterval(checkAndRunHourly, 20_000);
+    const onWake = () => checkAndRunHourly();
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [sessionToken, profile?.id, uiAutoPilot]);
 
   async function toggleAccess(userId: string, scraperId: string, granted: boolean) {
     await safeApiFetch("/api/admin/access", {
@@ -721,6 +852,35 @@ export default function DashboardPage() {
           </button>
 
           <button
+            onClick={toggleUiAutoPilot}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "8px 12px",
+              borderRadius: 8,
+              border: `1px solid ${uiAutoPilot ? "#1d4ed8" : "#232b3b"}`,
+              background: uiAutoPilot ? "#0f1e3a" : "#11151e",
+              color: uiAutoPilot ? "#60a5fa" : "#94a3b8",
+              fontWeight: 700,
+              fontSize: 12,
+              cursor: "pointer",
+            }}
+            title={
+              uiAutoPilot
+                ? `UI Auto-Pilot active (4:00 AM–00:00 AM IST). Next run: ${istClock.nextRunLabel}${lastAutoSlot ? ` • Last slot: ${lastAutoSlot}` : ""}`
+                : "Enable UI-only hourly auto-run (4:00 AM–00:00 AM IST)"
+            }
+          >
+            <Clock size={14} color={uiAutoPilot ? (istClock.inWindow ? "#60a5fa" : "#facc15") : "#64748b"} />
+            {uiAutoPilot
+              ? istClock.inWindow
+                ? `Auto-Run 4AM–12AM: ON (${istClock.nextRunLabel})`
+                : "Auto-Run 4AM–12AM: Quiet (1–3AM)"
+              : "Auto-Run 4AM–12AM: OFF"}
+          </button>
+
+          <button
             onClick={() => setAutoSync((v) => !v)}
             style={{
               display: "inline-flex",
@@ -829,6 +989,21 @@ export default function DashboardPage() {
             <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: autoSync ? "#10b981" : "#94a3b8" }}>
               {autoSync ? "ON (Live)" : "OFF"} {lastSyncedAt ? `• ${lastSyncedAt}` : ""}
             </div>
+          </div>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>UI AUTO-PILOT (4AM–12AM IST)</div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginTop: 4, color: uiAutoPilot ? (istClock.inWindow ? "#60a5fa" : "#facc15") : "#94a3b8" }}>
+              {uiAutoPilot
+                ? istClock.inWindow
+                  ? `Active • Next: ${istClock.nextRunLabel}`
+                  : "Quiet Hours (1AM–3AM IST)"
+                : "Disabled"}
+            </div>
+            {lastAutoSlot && (
+              <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
+                Last slot: {lastAutoSlot} IST
+              </div>
+            )}
           </div>
         </section>
       )}
