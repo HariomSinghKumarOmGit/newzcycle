@@ -7,9 +7,6 @@ on:
       timezone: "Asia/Kolkata"
     - cron: "2 0 * * *"
       timezone: "Asia/Kolkata"
-    # TEMP-TEST-CRON: verify scheduled execution ~4 min after push (removed right after verification)
-    - cron: "55 7 * * *"
-      timezone: "Asia/Kolkata"
     # 2nd Tuesday of the month Carousel check (05:00 UTC = 10:30 AM IST every Tuesday; job runs only on days 8-14)
     - cron: "0 5 * * 2"
   repository_dispatch:
