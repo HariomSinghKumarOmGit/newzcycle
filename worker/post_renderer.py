@@ -232,7 +232,22 @@ def _build_regular_news(ctx: dict[str, Any], is_carousel_cover: bool = False) ->
     words_top = clean_top.split()
     t1_raw = k_parts[0] if k_parts else " ".join(words_top[:2])
     t2_raw = k_parts[1] if len(k_parts) > 1 else (" ".join(words_top[:2]) or "UPDATE")
-    t3_raw = " ".join(words_top[:2]) if len(k_parts) > 1 and words_top else str(datetime.now().year)
+
+    # Build a clean 2-word topic label for line 3 without dangling prepositions/stopwords
+    _line3_skip = {
+        "the", "a", "an", "for", "in", "on", "at", "to", "by", "of", "and", "or",
+        "as", "with", "from", "says", "said", "will", "but", "not", "no", "sad",
+        "के", "की", "का", "को", "में", "से", "पर", "ने", "और", "या", "है", "हैं", "एक",
+    }
+    full_head_words = [
+        w.strip("‘’'\"“”,.:;!?()[]{}")
+        for w in f"{ctx['h_top']} {ctx['h_hi']}".split()
+    ]
+    meaningful = [w for w in full_head_words if len(w) > 1 and w.lower() not in _line3_skip]
+    if len(k_parts) > 1 and meaningful:
+        t3_raw = " ".join(meaningful[:2])
+    else:
+        t3_raw = "बड़ी खबर" if is_hi else str(datetime.now().year)
     t1, t2, t3 = _esc(t1_raw), _esc(t2_raw), _esc(t3_raw)
 
     base_th = 98 if is_hi else 104
@@ -242,7 +257,9 @@ def _build_regular_news(ctx: dict[str, Any], is_carousel_cover: bool = False) ->
         base_th -= 14
 
     pill = _esc(ctx["kicker"])
-    bottom_head = _esc(f"{ctx['h_top']} {ctx['h_hi']}".strip())
+    raw_bottom_head = f"{ctx['h_top']} {ctx['h_hi']}".strip()
+    bottom_head = _esc(raw_bottom_head)
+    bhead_sz = (42 if is_hi else 45) if len(raw_bottom_head) > 85 else (48 if is_hi else 52)
     bottom_detail = _esc(ctx["sub"])
     foot = _esc(f"{ctx['brand_handle']}  •  {'दैनिक बुलेटिन' if is_hi else 'Regular Brief'}")
     swipe_lbl = "स्वाइप करें" if is_hi else "Swipe"
@@ -264,7 +281,7 @@ def _build_regular_news(ctx: dict[str, Any], is_carousel_cover: bool = False) ->
       .pm img, .pi img {{ width:100%; height:100%; object-fit:cover; }}
       .brow {{ padding-top:12px; }}
       .pill {{ display:inline-block; font-family:'Oswald','Noto Sans Devanagari',sans-serif; font-size:{int(28*font_scale)}px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; background:#111111; color:{accent_bg}; padding:9px 22px; margin-bottom:16px; }}
-      .bhead {{ font-size:{int((48 if is_hi else 52)*font_scale)}px; font-weight:800; line-height:{"1.25" if is_hi else "1.14"}; color:#111111; margin-bottom:14px; }}
+      .bhead {{ font-size:{int(bhead_sz*font_scale)}px; font-weight:800; line-height:{"1.25" if is_hi else "1.14"}; color:#111111; margin-bottom:14px; }}
       .bdet {{ font-size:{int((31 if is_hi else 33)*font_scale)}px; font-weight:500; line-height:1.38; color:#3F3F46; margin-bottom:14px; }}
       .foot-row {{ display:flex; justify-content:space-between; align-items:flex-end; }}
       .foot {{ font-size:{int(23*font_scale)}px; font-weight:700; letter-spacing:0.04em; color:#52525B; }}

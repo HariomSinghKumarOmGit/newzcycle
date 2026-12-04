@@ -68,7 +68,7 @@ async function handleCron(req: NextRequest) {
       const { data: stateRow } = await admin
         .from("automation_state")
         .select("value")
-        .eq("key", "global")
+        .eq("key", "scheduler_state")
         .maybeSingle();
       const lastSlot = (stateRow?.value as { last_scheduled_slot?: string } | null)?.last_scheduled_slot;
       if (lastSlot === slot) {

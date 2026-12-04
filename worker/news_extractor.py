@@ -271,8 +271,53 @@ def _extract_xml_item_image(item_el: ET.Element, base_url: str = "") -> str:
 
 
 def _image_dedup_key(url: str) -> str:
-    base = url.split("?", 1)[0].rstrip("/").lower()
-    return re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", base)
+    """Canonical dedup key that preserves identifying query params (e.g. bing.com/th?id=...) while stripping resize params."""
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+        path = re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", parsed.path.rstrip("/").lower())
+        base = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}"
+        qs = parse_qs(parsed.query)
+        id_parts: list[str] = []
+        for key in ("id", "img", "image", "url", "src", "media", "file", "asset"):
+            vals = qs.get(key)
+            if vals and vals[0].strip():
+                id_parts.append(f"{key}={vals[0].strip().lower()}")
+        if id_parts:
+            return f"{base}?{'&'.join(id_parts)}"
+        return base
+    except Exception:
+        base = raw.split("?", 1)[0].rstrip("/").lower()
+        return re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", base)
+
+
+_BAD_IMAGE_CONTAINER_TOKENS = (
+    "related", "more-on", "more_on", "morestories", "more-stories", "promo",
+    "recommend", "recirc", "sidebar", "trending", "most-read", "most_read",
+    "also-read", "read-more", "readmore", "up-next", "outbrain", "taboola",
+    "newsletter", "widget", "teaser", "author-bio", "byline-avatar",
+)
+
+
+def _is_inside_unrelated_container(tag: Any) -> bool:
+    cur = tag.parent
+    depth = 0
+    while cur is not None and depth < 7:
+        name = str(getattr(cur, "name", "") or "").lower()
+        if name in ("aside", "nav", "footer", "header"):
+            return True
+        if name in ("article", "body", "html"):
+            break
+        attrs_txt = " ".join(
+            str(cur.get(k) or "") for k in ("class", "id", "data-testid", "data-component", "aria-label", "role")
+        ).lower()
+        if any(tok in attrs_txt for tok in _BAD_IMAGE_CONTAINER_TOKENS):
+            return True
+        cur = cur.parent
+        depth += 1
+    return False
 
 
 def resolve_article_images(article_url: str, timeout: float = 8.0, max_images: int = 4) -> list[str]:
@@ -311,7 +356,14 @@ def resolve_article_images(article_url: str, timeout: float = 8.0, max_images: i
         link_img = soup.find("link", attrs={"rel": "image_src"})
         if link_img and link_img.get("href"):
             _add(urljoin(final_url, str(link_img["href"]).strip()))
-        for img in soup.select("article img, main img, figure img")[:16]:
+
+        # Prefer <article> body images only; fall back to <main> only if <article> is absent
+        # (prevents scraping "More on this story" / related-article cards inside <main>).
+        has_article = bool(soup.find("article"))
+        img_selector = "article img" if has_article else "main img, figure img"
+        for img in soup.select(img_selector)[:16]:
+            if _is_inside_unrelated_container(img):
+                continue
             meta_txt = " ".join(
                 str(img.get(k) or "") for k in ("alt", "class", "id", "title")
             ).lower()

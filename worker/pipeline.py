@@ -806,7 +806,7 @@ def _execute_cycle_languages(
                             "caption": brief["caption"],
                             "ai_provider": brief.get("ai_provider", ""),
                             "character_provider": char_provider,
-                            "source_image_url": story.get("image_url", ""),
+                            "source_image_url": (resolved_meta[0].get("url") if resolved_meta and resolved_meta[0].get("url") else story.get("image_url", "")),
                             "music_track": reel_info["music_track"],
                             "post_image_url": post_public_url or str(render_out["post_png"]),
                             "reel_video_url": reel_public_url or str(reel_info["reel_mp4"]),

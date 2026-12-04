@@ -63,6 +63,7 @@ PILLAR_KEYWORDS = {
     "global": (
         "trump", "putin", "china", "pakistan", "bangladesh", "usa", "russia", "ukraine",
         "israel", "gaza", "un ", "mea", "world", "global", "foreign", "border",
+        "senate", "white house", "pentagon", "capitol", "europe", "nato", "nvidia",
         "अमेरिका", "चीन", "पाकिस्तान", "बांग्लादेश", "रूस", "ट्रंप", "दुनिया", "विदेश",
     ),
     "politics": (
@@ -131,8 +132,10 @@ PILLAR_THEMES = {
 def detect_pillar(story: dict[str, Any]) -> str:
     text = f"{story.get('title', '')} {story.get('summary', '')}".lower()
     scores = {p: sum(1 for kw in kws if kw in text) for p, kws in PILLAR_KEYWORDS.items()}
+    if story.get("region") == "global" and scores.get("global", 0) > 0:
+        scores["global"] += 1
     best = max(scores, key=lambda k: scores[k])
-    return best if scores[best] > 0 else "viral"
+    return best if scores[best] > 0 else ("global" if story.get("region") == "global" else "viral")
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -228,7 +231,12 @@ def _call_groq_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
 
 def _clean_headline_for_split(raw_title: str) -> str:
     t = re.sub(r"^(?:LIVE|WATCH|Breaking News|Evening news wrap|India news Live Updates[^:]*):\s*", "", raw_title, flags=re.IGNORECASE)
-    t = re.sub(r"\s*[-|]\s*(?:Times of India|Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times).*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(
+        r"\s*[-|]\s*(?:Times of India|The Times of India|Indian Express|The Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times|Live Hindustan|Amar Ujala|Dainik Jagran|News18|India TV(?:\s+Hindi)?|The Hindu|Mint|Business Standard|Moneycontrol|Decrypt|CoinDesk|Al Jazeera|Reuters|AP News).*$",
+        "",
+        t,
+        flags=re.IGNORECASE,
+    )
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -272,10 +280,10 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
     theme = PILLAR_THEMES[pillar]
     clean = _clean_headline_for_split(str(story.get("title") or ""))
 
-    # Split into a punchy 2-part visual headline (max ~11 words)
+    # Split into a punchy 2-part visual headline without cutting off mid-sentence
     parts = re.split(r"[:;|—–]\s*", clean, maxsplit=1)
     if len(parts) == 2 and len(parts[0].split()) >= 2 and len(parts[1].split()) >= 2:
-        top_raw, hi_raw = parts[0], parts[1]
+        top_raw, hi_raw = parts[0], _trim_words(parts[1], 88)
     else:
         words = clean.split()
         if len(words) <= 4:
@@ -283,8 +291,11 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
             top_raw = " ".join(words[:mid])
             hi_raw = " ".join(words[mid:]) or clean
         else:
-            capped = words[:10]
-            split_idx = max(3, int(len(capped) * 0.55))
+            if len(clean) > 145:
+                capped = _trim_words(clean, 145).split()
+            else:
+                capped = words
+            split_idx = max(3, int(len(capped) * 0.52))
             top_raw = " ".join(capped[:split_idx])
             hi_raw = " ".join(capped[split_idx:])
 
@@ -545,8 +556,9 @@ def generate_post_brief(story: dict[str, Any], language: str, settings: Settings
 
 
 def _image_url_key(url: str) -> str:
-    base = str(url or "").split("?", 1)[0].rstrip("/").lower()
-    return re.sub(r"\.(?:jpe?g|png|webp|avif)$", "", base)
+    from news_extractor import _image_dedup_key
+
+    return _image_dedup_key(url)
 
 
 def _compute_dhash(img: Image.Image) -> str:
@@ -745,6 +757,7 @@ def resolve_two_distinct_images(
         for item in chosen:
             resolved_meta.append(
                 {
+                    "url": item["url"],
                     "url_key": item["url_key"],
                     "sha256": item["sha256"],
                     "dhash": item["dhash"],
