@@ -163,7 +163,6 @@ def build_reel_mp4(
     cmd = [
         ffmpeg_path,
         "-y",
-        "-loop", "1",
         "-i", str(frame_png),
         "-stream_loop", "-1",
         "-i", str(music_path),
@@ -181,7 +180,7 @@ def build_reel_mp4(
         str(tmp_mp4),
     ]
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
     if res.returncode != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
         tmp_mp4.unlink(missing_ok=True)
         raise RuntimeError(f"ffmpeg failed creating Reel {out_mp4.name}: {res.stderr[-400:]}")

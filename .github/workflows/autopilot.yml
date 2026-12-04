@@ -38,31 +38,23 @@ concurrency:
   group: ignews-autopilot
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  packages: read
+
 jobs:
   run-pipeline:
     if: github.event_name != 'schedule' || github.event.schedule != '0 5 * * 2'
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: "worker/requirements.txt"
-
-      - name: Install system ffmpeg + Devanagari fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-indic fonts-noto-core fonts-noto-extra
-
-      - name: Install Python dependencies & Chromium
-        run: |
-          pip install -r worker/requirements.txt
-          playwright install chromium --with-deps
 
       - name: Run Cycled News -> Post -> Music Reel -> IG Pipeline
         working-directory: worker
@@ -94,11 +86,16 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || [ "${{ github.event.inputs.scheduled || 'false' }}" = "true" ]; then
             FLAGS="$FLAGS --scheduled"
           fi
-          python pipeline.py $FLAGS
+          python3 pipeline.py $FLAGS
 
   run-second-tuesday-carousel:
     if: github.event.schedule == '0 5 * * 2'
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 25
     steps:
       - name: Check if today is the 2nd Tuesday of the month (IST day 8-14)
@@ -122,26 +119,6 @@ jobs:
         if: steps.check_day.outputs.run == 'true'
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
-        if: steps.check_day.outputs.run == 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: "worker/requirements.txt"
-
-      - name: Install system ffmpeg + Devanagari fonts
-        if: steps.check_day.outputs.run == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-indic fonts-noto-core fonts-noto-extra
-
-      - name: Install Python dependencies & Chromium
-        if: steps.check_day.outputs.run == 'true'
-        run: |
-          pip install -r worker/requirements.txt
-          playwright install chromium --with-deps
-
       - name: Generate & Publish 2nd-Tuesday 6-Slide Magazine Carousel
         if: steps.check_day.outputs.run == 'true'
         working-directory: worker
@@ -162,4 +139,4 @@ jobs:
           IG_HI_ACCESS_TOKEN: ${{ secrets.IG_HI_ACCESS_TOKEN }}
           PUBLISH_MODE: post
         run: |
-          python pipeline.py --lang all --count 1 --template "${{ steps.check_day.outputs.style }}"
+          python3 pipeline.py --lang all --count 1 --template "${{ steps.check_day.outputs.style }}"

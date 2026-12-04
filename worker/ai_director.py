@@ -183,7 +183,7 @@ def _call_gemini_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
     if not settings.gemini_api_key or time.monotonic() < _gemini_cooldown_until:
         return None
     try:
-        client = _build_gemini_client(settings.gemini_api_key, timeout_ms=20_000)
+        client = _build_gemini_client(settings.gemini_api_key, timeout_ms=45_000)
         interaction = client.interactions.create(
             model=settings.gemini_text_model or "gemini-3.8-flash",
             input=prompt,

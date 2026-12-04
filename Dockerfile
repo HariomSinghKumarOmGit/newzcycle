@@ -13,7 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY worker/requirements.txt ./worker/requirements.txt
-RUN pip install --no-cache-dir -r worker/requirements.txt
+RUN pip install --no-cache-dir -r worker/requirements.txt \
+    && playwright install chromium
 
 COPY worker ./worker
 
