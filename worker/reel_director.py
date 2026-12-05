@@ -1,7 +1,15 @@
-"""Module 2: 12-Second Animated Multi-Beat Reel Renderer & Category Template Families."""
+"""Module 2: 12-Second Animated Multi-Beat Reel Renderer & Category Template Families.
+
+Renders 4 broadcast-grade 1080x1920 HTML/CSS beat frames via Playwright (for crisp
+English + Hindi Devanagari typography, safe-zone padding, and editorial layouts),
+then assembles them with FFmpeg smooth xfade transitions, supersampled Ken Burns
+photo zoom, and mood-matched audio.
+"""
 
 from __future__ import annotations
 
+import base64
+import html
 import logging
 import shutil
 import subprocess
@@ -16,30 +24,46 @@ log = logging.getLogger("ignews.reel_director")
 
 CATEGORY_THEMES: dict[str, dict[str, Any]] = {
     "breaking_news": {
-        "label": "BREAKING NEWS",
+        "label_en": "BREAKING NEWS",
+        "label_hi": "ब्रेकिंग न्यूज़",
         "accent": (220, 38, 38),
+        "accent_hex": "#DC2626",
+        "accent_soft": "rgba(220, 38, 38, 0.22)",
         "bg": (11, 13, 20),
+        "bg_hex": "#0B0D14",
         "text": (255, 255, 255),
         "pillar": "breaking",
     },
     "indian_politics": {
-        "label": "INDIAN POLITICS",
+        "label_en": "INDIAN POLITICS",
+        "label_hi": "भारतीय राजनीति",
         "accent": (245, 158, 11),
+        "accent_hex": "#F59E0B",
+        "accent_soft": "rgba(245, 158, 11, 0.20)",
         "bg": (15, 23, 42),
+        "bg_hex": "#0F172A",
         "text": (255, 255, 255),
         "pillar": "politics",
     },
     "geopolitics": {
-        "label": "GLOBAL GEOPOLITICS",
-        "accent": (37, 99, 235),
+        "label_en": "GLOBAL GEOPOLITICS",
+        "label_hi": "वैश्विक कूटनीति",
+        "accent": (59, 130, 246),
+        "accent_hex": "#3B82F6",
+        "accent_soft": "rgba(59, 130, 246, 0.20)",
         "bg": (9, 13, 22),
+        "bg_hex": "#090D16",
         "text": (255, 255, 255),
         "pillar": "global",
     },
     "finance_fintech": {
-        "label": "FINANCE & FINTECH",
+        "label_en": "FINANCE & FINTECH",
+        "label_hi": "अर्थव्यवस्था और फिनटेक",
         "accent": (16, 185, 129),
+        "accent_hex": "#10B981",
+        "accent_soft": "rgba(16, 185, 129, 0.20)",
         "bg": (10, 17, 16),
+        "bg_hex": "#0A1110",
         "text": (255, 255, 255),
         "pillar": "finance",
     },
@@ -60,10 +84,259 @@ def resolve_template_family(category: str, is_breaking: bool = False) -> str:
     return "indian_politics" if "politic" in cat else "geopolitics"
 
 
+def _path_to_data_uri(path: Path | None) -> str:
+    if not path or not path.exists():
+        return ""
+    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
+def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
+    font_family = (
+        "'Noto Sans Devanagari', 'Inter', sans-serif"
+        if language == "hi"
+        else "'Inter', 'Noto Sans Devanagari', sans-serif"
+    )
+    display_font = (
+        "'Noto Sans Devanagari', 'Playfair Display', serif"
+        if language == "hi"
+        else "'Playfair Display', 'Inter', serif"
+    )
+    return f"""<!DOCTYPE html>
+<html lang="{language}">
+<head>
+<meta charset="utf-8" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Playfair+Display:wght@700;800;900&display=swap');
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 1080px; height: 1920px; overflow: hidden;
+    background: {theme['bg_hex']}; color: #FFFFFF;
+    font-family: {font_family};
+  }}
+  .canvas {{
+    position: relative; width: 1080px; height: 1920px; overflow: hidden;
+    background: radial-gradient(circle at 20% 15%, {theme['accent_soft']}, transparent 55%),
+                linear-gradient(170deg, {theme['bg_hex']} 0%, #05070B 100%);
+  }}
+  .bg-photo {{
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; object-position: center;
+  }}
+  .bg-photo-blur {{
+    position: absolute; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px);
+    object-fit: cover; filter: blur(18px) brightness(0.32) saturate(1.1);
+  }}
+  .top-bar {{
+    position: absolute; top: 0; left: 0; right: 0; height: 14px;
+    background: {theme['accent_hex']}; z-index: 20;
+  }}
+  /* Safe zone: top >= 150px, bottom >= 340px, right >= 120px */
+  .safe {{
+    position: relative; z-index: 10; width: 100%; height: 100%;
+    padding: 165px 125px 350px 76px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }}
+  .brand-row {{
+    display: flex; align-items: center; justify-content: space-between;
+  }}
+  .brand-pill {{
+    display: inline-flex; align-items: center; gap: 14px;
+    font-size: 26px; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase;
+    color: #FFFFFF;
+  }}
+  .brand-dot {{
+    width: 14px; height: 14px; border-radius: 50%;
+    background: {theme['accent_hex']}; box-shadow: 0 0 18px {theme['accent_hex']};
+  }}
+  .cat-badge {{
+    display: inline-block; padding: 14px 26px; border-radius: 999px;
+    background: {theme['accent_hex']}; color: #090B10;
+    font-size: 24px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
+  }}
+  .headline {{
+    font-family: {display_font};
+    font-size: 74px; line-height: 1.12; font-weight: 900; letter-spacing: -0.02em;
+    color: #FFFFFF; text-shadow: 0 8px 32px rgba(0,0,0,0.55);
+  }}
+  .headline .hl {{ color: {theme['accent_hex']}; }}
+  .subhead {{
+    font-size: 38px; line-height: 1.38; font-weight: 600; color: rgba(255,255,255,0.88);
+  }}
+  .glass-card {{
+    background: rgba(12, 16, 26, 0.78);
+    border: 2px solid rgba(255,255,255,0.14);
+    border-left: 10px solid {theme['accent_hex']};
+    border-radius: 26px; padding: 42px 40px;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }}
+  .bullet-list {{ list-style: none; display: flex; flex-direction: column; gap: 28px; margin-top: 26px; }}
+  .bullet-item {{
+    display: flex; align-items: flex-start; gap: 18px;
+    font-size: 35px; line-height: 1.35; font-weight: 600; color: #F8FAFC;
+  }}
+  .bullet-num {{
+    flex: 0 0 42px; height: 42px; border-radius: 12px;
+    background: {theme['accent_hex']}; color: #090B10;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 900; margin-top: 4px;
+  }}
+  .lower-third {{
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 12;
+    padding: 160px 125px 340px 76px;
+    background: linear-gradient(180deg, rgba(6,8,13,0) 0%, rgba(6,8,13,0.72) 38%, rgba(6,8,13,0.96) 100%);
+  }}
+  .lt-bar {{
+    width: 96px; height: 8px; border-radius: 4px;
+    background: {theme['accent_hex']}; margin-bottom: 22px;
+  }}
+  .lt-title {{
+    font-family: {display_font};
+    font-size: 54px; line-height: 1.16; font-weight: 900; color: #FFFFFF;
+  }}
+  .footer-cue {{
+    display: flex; align-items: center; justify-content: space-between;
+    border-top: 1px solid rgba(255,255,255,0.18); padding-top: 26px;
+    font-size: 25px; font-weight: 700; color: rgba(255,255,255,0.78);
+  }}
+  .cta-box {{
+    margin-top: 32px; padding: 30px 34px; border-radius: 20px;
+    background: {theme['accent_soft']}; border: 2px solid {theme['accent_hex']};
+    font-size: 32px; line-height: 1.35; font-weight: 800; color: #FFFFFF;
+  }}
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="top-bar"></div>
+    {body_html}
+  </div>
+</body>
+</html>"""
+
+
+def _render_html_beat_frames(
+    beat_dir: Path,
+    brief: dict[str, Any],
+    photo_uri: str,
+    theme_key: str,
+    renderer: Any,
+    language: str = "en",
+    brand_name: str = "ZENNEWS",
+) -> list[Path]:
+    """Render 4 crisp 1080x1920 HTML/CSS beats using Playwright."""
+    theme = CATEGORY_THEMES.get(theme_key, CATEGORY_THEMES["breaking_news"])
+    cat_label = theme["label_hi"] if language == "hi" else theme["label_en"]
+    brand_label = f"{brand_name} {'HINDI' if language == 'hi' else ''}".strip()
+
+    h_top = html.escape(str(brief.get("headline_top") or "").strip())
+    h_hl = html.escape(str(brief.get("headline_highlight") or "").strip())
+    full_headline = f"{h_top} <span class='hl'>{h_hl}</span>".strip() or "ZENNEWS UPDATE"
+    subhead = html.escape(str(brief.get("subheadline") or brief.get("kicker") or "").strip())
+    bullets = [html.escape(str(b).strip()) for b in (brief.get("bullets") or []) if str(b).strip()][:3]
+    if not bullets and subhead:
+        bullets = [subhead]
+    cta = html.escape(
+        str(brief.get("debate_cta") or ("Follow for daily verified updates" if language == "en" else "रोज़ाना अपडेट के लिए फॉलो करें")).strip()
+    )
+
+    bg_blur_tag = f'<img class="bg-photo-blur" src="{photo_uri}" />' if photo_uri else ""
+    bg_full_tag = f'<img class="bg-photo" src="{photo_uri}" />' if photo_uri else ""
+
+    ctx_label = "मुख्य बिंदु" if language == "hi" else "KEY DEVELOPMENTS"
+    why_label = "यह क्यों महत्वपूर्ण है" if language == "hi" else "WHY IT MATTERS"
+    watch_cue = "पूरी रिपोर्ट देखें →" if language == "hi" else "WATCH FULL BRIEF →"
+    follow_cue = f"@{brand_name.lower()}.daily"
+
+    # Beat 1: Headline Hook
+    b1_body = f"""
+    {bg_blur_tag}
+    <div class="safe">
+      <div class="brand-row">
+        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
+        <div class="cat-badge">{html.escape(cat_label)}</div>
+      </div>
+      <div>
+        <div class="headline">{full_headline}</div>
+        {f'<p class="subhead" style="margin-top:34px;">{subhead}</p>' if subhead else ''}
+      </div>
+      <div class="footer-cue">
+        <span>{watch_cue}</span>
+        <span>{html.escape(follow_cue)}</span>
+      </div>
+    </div>"""
+
+    # Beat 2: Full-bleed Photo + Lower-Third (Ken Burns zoom applied in FFmpeg)
+    b2_body = f"""
+    {bg_full_tag}
+    <div class="safe" style="justify-content:flex-start;">
+      <div class="brand-row">
+        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
+        <div class="cat-badge">{html.escape(cat_label)}</div>
+      </div>
+    </div>
+    <div class="lower-third">
+      <div class="lt-bar"></div>
+      <div class="lt-title">{full_headline}</div>
+    </div>"""
+
+    # Beat 3: Key Developments / Context Bullets
+    bullets_html = "".join(
+        f'<li class="bullet-item"><span class="bullet-num">{idx}</span><span>{b}</span></li>'
+        for idx, b in enumerate(bullets, start=1)
+    )
+    b3_body = f"""
+    {bg_blur_tag}
+    <div class="safe">
+      <div class="brand-row">
+        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
+        <div class="cat-badge">{ctx_label}</div>
+      </div>
+      <div class="glass-card">
+        <div style="font-size:24px;font-weight:900;letter-spacing:0.1em;color:{theme['accent_hex']};text-transform:uppercase;">{ctx_label}</div>
+        <ul class="bullet-list">{bullets_html}</ul>
+      </div>
+      <div class="footer-cue">
+        <span>{html.escape(cat_label)}</span>
+        <span>{html.escape(follow_cue)}</span>
+      </div>
+    </div>"""
+
+    # Beat 4: Why It Matters + Brand Outro
+    b4_body = f"""
+    {bg_blur_tag}
+    <div class="safe">
+      <div class="brand-row">
+        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
+        <div class="cat-badge">{why_label}</div>
+      </div>
+      <div class="glass-card">
+        <div style="font-size:24px;font-weight:900;letter-spacing:0.1em;color:{theme['accent_hex']};text-transform:uppercase;">{why_label}</div>
+        <p class="subhead" style="margin-top:24px;font-size:40px;color:#FFFFFF;">{subhead or full_headline}</p>
+        <div class="cta-box">💬 {cta}</div>
+      </div>
+      <div class="footer-cue">
+        <span>{html.escape(brand_label)}</span>
+        <span>{html.escape(follow_cue)}</span>
+      </div>
+    </div>"""
+
+    beat_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for idx, body in enumerate((b1_body, b2_body, b3_body, b4_body), start=1):
+        out_p = beat_dir / f"beat_{idx}.png"
+        renderer.render_html_to_png(_base_html(theme, language, body), out_p, 1080, 1920)
+        paths.append(out_p)
+    return paths
+
+
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/System/Library/Fonts/Kohinoor.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]
     for path in candidates:
@@ -94,7 +367,7 @@ def _wrap_lines(text: str, max_chars: int = 24, max_lines: int = 5) -> list[str]
     return lines[:max_lines]
 
 
-def _render_beat_frames(
+def _render_pillow_fallback_beats(
     beat_dir: Path,
     brief: dict[str, Any],
     photo_path: Path | None,
@@ -102,28 +375,18 @@ def _render_beat_frames(
     language: str = "en",
     brand_name: str = "ZENNEWS",
 ) -> list[Path]:
-    """Render 4 1080x1920 PNG cards for the 12s Reel beats (0-2s, 2-5s, 5-9s, 9-12s)."""
+    """Fallback Pillow renderer when no Playwright StudioRenderer is available."""
     W, H = 1080, 1920
     theme = CATEGORY_THEMES.get(theme_key, CATEGORY_THEMES["breaking_news"])
-    accent = theme["accent"]
-    bg = theme["bg"]
-    txt_col = theme["text"]
-
+    accent, bg, txt_col = theme["accent"], theme["bg"], theme["text"]
+    cat_label = theme["label_hi"] if language == "hi" else theme["label_en"]
     headline = f"{brief.get('headline_top', '')} {brief.get('headline_highlight', '')}".strip() or "ZENNEWS UPDATE"
-    subhead = str(brief.get("subheadline") or brief.get("kicker") or "Key developments unfolding now.").strip()
-    cta = str(brief.get("debate_cta") or ("Follow @zennews for daily verified updates" if language == "en" else "रोज़ाना अपडेट के लिए @zennews को फॉलो करें")).strip()
+    subhead = str(brief.get("subheadline") or brief.get("kicker") or "").strip()
+    cta = str(brief.get("debate_cta") or "Follow @zennews").strip()
 
-    f_badge = _load_font(34, bold=True)
-    f_big = _load_font(74, bold=True)
-    f_med = _load_font(54, bold=True)
-    f_body = _load_font(44, bold=False)
-    f_brand = _load_font(46, bold=True)
-
+    f_badge, f_big, f_med, f_body = _load_font(32, True), _load_font(70, True), _load_font(48, True), _load_font(42, False)
     beat_dir.mkdir(parents=True, exist_ok=True)
-    paths: list[Path] = []
-
-    # Prepare background photo if available
-    bg_photo: Image.Image | None = None
+    bg_photo = None
     if photo_path and photo_path.exists():
         try:
             with Image.open(photo_path) as im:
@@ -131,66 +394,26 @@ def _render_beat_frames(
         except Exception:
             bg_photo = None
 
-    # Beat 1 (0-2s): Large Headline Hook
-    b1 = Image.new("RGB", (W, H), bg)
-    d1 = ImageDraw.Draw(b1)
-    d1.rectangle([(0, 0), (W, 24)], fill=accent)
-    d1.rectangle([(80, 220), (80 + 460, 290)], fill=accent)
-    d1.text((104, 234), theme["label"], font=f_badge, fill=(10, 12, 18))
-    y = 380
-    for line in _wrap_lines(headline, max_chars=22, max_lines=6):
-        d1.text((80, y), line, font=f_big, fill=txt_col)
-        y += 96
-    d1.text((80, 1700), f"{brand_name} {'HINDI' if language == 'hi' else ''}".strip(), font=f_brand, fill=accent)
-    p1 = beat_dir / "beat_1.png"
-    b1.save(p1, "PNG")
-    paths.append(p1)
-
-    # Beat 2 (2-5s): Main News Photograph + Lower-third
-    b2 = bg_photo.copy() if bg_photo else Image.new("RGB", (W, H), bg)
-    b2_rgba = b2.convert("RGBA")
-    ov2 = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d2 = ImageDraw.Draw(ov2)
-    d2.rectangle([(0, 1340), (W, H)], fill=(*bg, 225))
-    d2.rectangle([(0, 1340), (W, 1348)], fill=(*accent, 255))
-    y = 1390
-    for line in _wrap_lines(headline, max_chars=30, max_lines=3):
-        d2.text((70, y), line, font=f_med, fill=(*txt_col, 255))
-        y += 72
-    p2 = beat_dir / "beat_2.png"
-    Image.alpha_composite(b2_rgba, ov2).convert("RGB").save(p2, "PNG")
-    paths.append(p2)
-
-    # Beat 3 (5-9s): Context / Key Stat
-    b3_base = bg_photo.copy() if bg_photo else Image.new("RGB", (W, H), bg)
-    b3_rgba = b3_base.convert("RGBA")
-    ov3 = Image.new("RGBA", (W, H), (*bg, 210))
-    d3 = ImageDraw.Draw(ov3)
-    d3.rectangle([(80, 320), (80 + 380, 386)], fill=(*accent, 255))
-    d3.text((104, 332), "KEY CONTEXT", font=f_badge, fill=(10, 12, 18, 255))
-    y = 460
-    for line in _wrap_lines(subhead, max_chars=28, max_lines=7):
-        d3.text((80, y), line, font=f_med, fill=(*txt_col, 255))
-        y += 78
-    p3 = beat_dir / "beat_3.png"
-    Image.alpha_composite(b3_rgba, ov3).convert("RGB").save(p3, "PNG")
-    paths.append(p3)
-
-    # Beat 4 (9-12s): Why It Matters + ZENNEWS Identity
-    b4 = Image.new("RGB", (W, H), bg)
-    d4 = ImageDraw.Draw(b4)
-    d4.rectangle([(80, 420), (80 + 420, 486)], fill=accent)
-    d4.text((104, 432), "WHY IT MATTERS", font=f_badge, fill=(10, 12, 18))
-    y = 560
-    for line in _wrap_lines(cta, max_chars=30, max_lines=5):
-        d4.text((80, y), line, font=f_body, fill=txt_col)
-        y += 66
-    d4.rectangle([(80, 1500), (W - 80, 1506)], fill=accent)
-    d4.text((80, 1550), f"{brand_name} {'HINDI' if language == 'hi' else ''}".strip(), font=f_brand, fill=accent)
-    p4 = beat_dir / "beat_4.png"
-    b4.save(p4, "PNG")
-    paths.append(p4)
-
+    paths: list[Path] = []
+    for idx, (label, text, font_use, use_photo) in enumerate([
+        (cat_label, headline, f_big, False),
+        (cat_label, headline, f_med, True),
+        ("KEY DEVELOPMENTS", subhead or headline, f_med, False),
+        ("WHY IT MATTERS", cta, f_body, False),
+    ], start=1):
+        img = bg_photo.copy() if (use_photo and bg_photo) else Image.new("RGB", (W, H), bg)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(0, 0), (W, 14)], fill=accent)
+        y = 1320 if use_photo else 420
+        if use_photo:
+            draw.rectangle([(0, 1260), (W, H)], fill=bg)
+        draw.text((80, y - 90), label, font=f_badge, fill=accent)
+        for line in _wrap_lines(text, max_chars=24, max_lines=5):
+            draw.text((80, y), line, font=font_use, fill=txt_col)
+            y += 82
+        p = beat_dir / f"beat_{idx}.png"
+        img.save(p, "PNG")
+        paths.append(p)
     return paths
 
 
@@ -205,33 +428,57 @@ def build_12s_multibeat_reel(
     brand_name: str = "ZENNEWS",
     cycle_index: int = 0,
     ffmpeg_path: str = DEFAULT_FFMPEG,
+    photo_uri: str = "",
+    renderer: Any = None,
 ) -> dict[str, Any]:
-    """Assemble a 12-second 4-beat animated 1080x1920 Reel with mood-matched music."""
+    """Assemble a 12-second 4-beat animated 1080x1920 Reel with HTML/CSS beats, xfade transitions & music."""
     theme_key = resolve_template_family(category, is_breaking=is_breaking)
     theme = CATEGORY_THEMES[theme_key]
     music_path, track_name = select_music_track(music_dir, theme["pillar"], cycle_index=cycle_index)
 
     beat_dir = out_mp4.parent / f"{out_mp4.stem}_beats"
-    beats = _render_beat_frames(beat_dir, brief, photo_path, theme_key, language=language, brand_name=brand_name)
+    resolved_uri = photo_uri or _path_to_data_uri(photo_path)
 
-    # Durations: 0-2s (2.0s), 2-5s (3.0s with zoom), 5-9s (4.0s), 9-12s (3.0s) = 12.0s total
+    if renderer is not None:
+        beats = _render_html_beat_frames(
+            beat_dir=beat_dir,
+            brief=brief,
+            photo_uri=resolved_uri,
+            theme_key=theme_key,
+            renderer=renderer,
+            language=language,
+            brand_name=brand_name,
+        )
+    else:
+        beats = _render_pillow_fallback_beats(
+            beat_dir=beat_dir,
+            brief=brief,
+            photo_path=photo_path,
+            theme_key=theme_key,
+            language=language,
+            brand_name=brand_name,
+        )
+
+    # Smooth 0.35s xfade transitions: 2.5 + 3.5 + 3.55 + 3.5 - 3*0.35 = 12.0s total
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
 
     filter_complex = (
-        "[0:v]scale=1080:1920,setsar=1,fps=30[v0];"
-        "[1:v]scale=1140:2026,zoompan=z='min(1.06,1+0.0006*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=90:s=1080x1920:fps=30,setsar=1[v1];"
-        "[2:v]scale=1080:1920,setsar=1,fps=30[v2];"
-        "[3:v]scale=1080:1920,setsar=1,fps=30[v3];"
-        "[v0][v1][v2][v3]concat=n=4:v=1:a=0,format=yuv420p[outv]"
+        "[0:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v0];"
+        "[1:v]scale=2160:3840,zoompan=z='min(1.10,1+0.001*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=105:s=1080x1920:fps=30,setsar=1,format=yuva420p[v1];"
+        "[2:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v2];"
+        "[3:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v3];"
+        "[v0][v1]xfade=transition=smoothleft:duration=0.35:offset=2.15[x01];"
+        "[x01][v2]xfade=transition=fade:duration=0.35:offset=5.30[x02];"
+        "[x02][v3]xfade=transition=smoothleft:duration=0.35:offset=8.50,format=yuv420p[outv]"
     )
 
     cmd = [
         ffmpeg_path, "-y",
-        "-loop", "1", "-t", "2.0", "-i", str(beats[0]),
-        "-loop", "1", "-t", "3.0", "-i", str(beats[1]),
-        "-loop", "1", "-t", "4.0", "-i", str(beats[2]),
-        "-loop", "1", "-t", "3.0", "-i", str(beats[3]),
+        "-loop", "1", "-t", "2.50", "-i", str(beats[0]),
+        "-loop", "1", "-t", "3.50", "-i", str(beats[1]),
+        "-loop", "1", "-t", "3.55", "-i", str(beats[2]),
+        "-loop", "1", "-t", "3.50", "-i", str(beats[3]),
         "-stream_loop", "-1", "-i", str(music_path),
         "-t", "12.0",
         "-filter_complex", filter_complex,

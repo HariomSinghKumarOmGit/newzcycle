@@ -6,18 +6,26 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Daily quotas per language (EN & HI)
+# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 3 Reels + 2 Posts per day
 DAILY_QUOTAS: dict[str, int] = {
-    "reel": 4,
-    "post": 3,
+    "reel": 3,
+    "post": 2,
+    "carousel": 2,  # shares the "post" daily cap via _effective_format_group
     "twitter_reel": 2,
 }
 
-MIN_GAP_MINUTES = 75          # 60-90 min between feed uploads
+POST_FORMATS = {"post", "carousel"}
+REEL_FORMATS = {"reel", "twitter_reel"}
+
+MIN_GAP_MINUTES = 75          # 60-90 min breathing room between feed uploads
 BREAKING_GAP_MINUTES = 30     # Controlled breaking-news exception
 QUIET_HOURS_START = 0         # 12:00 AM
 QUIET_HOURS_END = 4           # 04:00 AM (exclusive)
 MAX_RETRIES = 3               # Move to failed queue after 3 failed attempts
+
+
+def _format_group(fmt: str) -> str:
+    return "post" if fmt in POST_FORMATS else "reel"
 
 
 @dataclass
@@ -49,8 +57,9 @@ def select_next_eligible_item(
     daily_counts: dict[str, int],
     last_published_at: datetime | None,
     now_local: datetime,
+    last_published_format: str | None = None,
 ) -> ScheduleDecision:
-    """Select the highest-priority eligible item respecting quotas, quiet hours, and spacing."""
+    """Select the highest-priority eligible item respecting quotas, quiet hours, alternation, and spacing."""
     if is_quiet_hours(now_local):
         return ScheduleDecision(eligible=False, reason="quiet_hours_12am_4am")
 
@@ -64,22 +73,31 @@ def select_next_eligible_item(
     if not candidates:
         return ScheduleDecision(eligible=False, reason="queue_empty")
 
-    # Sort: breaking first, then priority desc, then score desc, then oldest first
+    last_group = _format_group(last_published_format) if last_published_format else None
+
+    # Sort: breaking first, then alternate format group (reel vs post), then priority desc, then score desc
     candidates.sort(
         key=lambda x: (
             1 if x.get("is_breaking") else 0,
+            1 if (last_group and _format_group(str(x.get("format") or "post")) != last_group) else 0,
             int(x.get("priority") or 0),
             int(x.get("score") or 0),
         ),
         reverse=True,
     )
 
+    posts_used = int(daily_counts.get("post", 0)) + int(daily_counts.get("carousel", 0))
+
     for item in candidates:
         fmt = str(item.get("format") or "post")
-        quota = DAILY_QUOTAS.get(fmt, 0)
-        used = int(daily_counts.get(fmt, 0))
-        if used >= quota:
-            continue
+        if fmt in POST_FORMATS:
+            if posts_used >= DAILY_QUOTAS["post"]:
+                continue
+        else:
+            quota = DAILY_QUOTAS.get(fmt, 0)
+            used = int(daily_counts.get(fmt, 0))
+            if used >= quota:
+                continue
 
         # Check scheduled_at if set in the future
         sched_dt = _parse_iso(item.get("scheduled_at"))

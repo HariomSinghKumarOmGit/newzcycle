@@ -582,9 +582,10 @@ class SupabaseStore:
             log.warning("get_daily_publish_counts failed: %s", exc)
         return counts
 
-    def get_last_published_at(self, language: str) -> datetime | None:
+    def get_last_published_info(self, language: str) -> tuple[datetime | None, str | None]:
+        """Return (published_at, format) of the most recently published queue item for a language."""
         if not self.enabled:
-            return None
+            return None, None
         try:
             resp = requests.get(
                 f"{self.url}/rest/v1/publishing_queue",
@@ -592,7 +593,7 @@ class SupabaseStore:
                 params={
                     "language": f"eq.{language}",
                     "status": "eq.published",
-                    "select": "published_at",
+                    "select": "published_at,format",
                     "order": "published_at.desc",
                     "limit": "1",
                 },
@@ -601,10 +602,15 @@ class SupabaseStore:
             if resp.status_code == 200:
                 rows = resp.json()
                 if rows and rows[0].get("published_at"):
-                    return datetime.fromisoformat(str(rows[0]["published_at"]).replace("Z", "+00:00"))
+                    dt = datetime.fromisoformat(str(rows[0]["published_at"]).replace("Z", "+00:00"))
+                    return dt, str(rows[0].get("format") or "") or None
         except Exception as exc:
-            log.warning("get_last_published_at failed: %s", exc)
-        return None
+            log.warning("get_last_published_info failed: %s", exc)
+        return None, None
+
+    def get_last_published_at(self, language: str) -> datetime | None:
+        dt, _ = self.get_last_published_info(language)
+        return dt
 
     def reserve_queue_item(self, queue_id: str) -> bool:
         if not self.enabled:

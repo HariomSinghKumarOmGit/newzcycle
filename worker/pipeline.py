@@ -575,6 +575,9 @@ def _execute_cycle_languages(
             for slot_idx, target_region in enumerate(target_regions):
                 if ig_blocked:
                     break
+                # Track formats chosen in this cycle so Posts & Reels get distinct stories
+                if slot_idx == 0:
+                    cycle_formats: list[str] = []
                 # Partition eligible stories into target region first, fallback region second
                 preferred_pool: list[tuple[int, dict[str, Any]]] = []
                 fallback_pool: list[tuple[int, dict[str, Any]]] = []
@@ -678,7 +681,28 @@ def _execute_cycle_languages(
                             "magazine_carousel",
                             "classic_carousel",
                         )
-                        needs_two_photos = is_carousel or tpl_override in ("morning_zennews", "regular_news")
+                        intel_meta = story.get("_intel") or {}
+
+                        # Assign ONE format per story so Post & Reel never share the same news or fire together
+                        if cfg.publish_mode == "post":
+                            assigned_format = "carousel" if is_carousel else "post"
+                        elif cfg.publish_mode == "reel":
+                            assigned_format = "reel"
+                        else:
+                            if is_carousel:
+                                assigned_format = "carousel"
+                            elif tpl_override == "morning_zennews":
+                                assigned_format = "post"
+                            elif "reel" not in cycle_formats and (intel_meta.get("is_breaking") or slot_idx % 2 == 0):
+                                assigned_format = "reel"
+                            elif "post" not in cycle_formats and "carousel" not in cycle_formats:
+                                assigned_format = "post"
+                            else:
+                                assigned_format = "reel" if cycle_formats.count("reel") <= cycle_formats.count("post") else "post"
+
+                        needs_two_photos = (assigned_format in ("post", "carousel")) and (
+                            is_carousel or tpl_override in ("morning_zennews", "regular_news")
+                        )
 
                         shayari_idx = int(state.get("shayari_index", 0))
                         music_idx = int(state.get("music_index", 0))
@@ -735,43 +759,76 @@ def _execute_cycle_languages(
                         else:
                             c_style = carousel_style
 
-                        if is_carousel:
-                            carousel_slides = renderer.render_carousel_assets(
-                                story=story,
-                                brief=brief,
-                                news_photo_uri=news_photo_uri,
-                                character_uri=char_uri,
-                                out_dir=cfg.output_dir / lang,
-                                settings=cfg,
-                                second_photo_uri=second_photo_uri,
-                                cycle_index=idx + picked,
-                                slide_size=post_size,
-                                style=c_style,
-                            )
+                        if assigned_format == "reel":
+                            # Reel-specific caption & 12s multi-beat animated video (no duplicate static post)
+                            reel_hook = f"🎬 {brief['headline_top']} {brief['headline_highlight']}".strip()
+                            if lang == "hi":
+                                reel_cta_line = "📲 पूरी खबर के लिए रील देखें और शेयर करें"
+                            else:
+                                reel_cta_line = "📲 Watch till the end & share your take below"
+                            if reel_cta_line not in str(brief.get("caption") or ""):
+                                brief["caption"] = f"{reel_hook}\n\n{brief.get('subheadline', '')}\n\n{reel_cta_line}\n\n{brief['caption']}".strip()
+
                             render_out = {
-                                "template": f"carousel_{c_style}",
-                                "post_png": carousel_slides[0],
-                                "reel_frame_png": carousel_slides[0],
-                                "carousel_slides": carousel_slides,
+                                "template": f"reel_{tpl_override}",
+                                "post_png": None,
+                                "reel_frame_png": None,
+                                "carousel_slides": [],
                             }
-                        else:
-                            render_out = renderer.render_story_assets(
-                                story=story,
+                            reel_mp4_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_reel.mp4"
+                            reel_info = build_12s_multibeat_reel(
+                                out_mp4=reel_mp4_path,
                                 brief=brief,
-                                news_photo_uri=news_photo_uri,
-                                character_uri=char_uri,
-                                cycle_index=idx + picked,
-                                out_dir=cfg.output_dir / lang,
-                                settings=cfg,
-                                post_size=post_size,
-                                template_override=tpl_override,
-                                second_photo_uri=second_photo_uri,
+                                photo_path=None,
+                                photo_uri=news_photo_uri,
+                                renderer=renderer,
+                                music_dir=cfg.music_dir,
+                                category=str(intel_meta.get("category") or story.get("category") or "national_news"),
+                                is_breaking=bool(intel_meta.get("is_breaking", False)),
+                                language=lang,
+                                brand_name=cfg.brand_name,
+                                cycle_index=music_idx,
                             )
+                            state["music_index"] = music_idx + 1
+                        else:
+                            if is_carousel:
+                                carousel_slides = renderer.render_carousel_assets(
+                                    story=story,
+                                    brief=brief,
+                                    news_photo_uri=news_photo_uri,
+                                    character_uri=char_uri,
+                                    out_dir=cfg.output_dir / lang,
+                                    settings=cfg,
+                                    second_photo_uri=second_photo_uri,
+                                    cycle_index=idx + picked,
+                                    slide_size=post_size,
+                                    style=c_style,
+                                )
+                                render_out = {
+                                    "template": f"carousel_{c_style}",
+                                    "post_png": carousel_slides[0],
+                                    "reel_frame_png": carousel_slides[0],
+                                    "carousel_slides": carousel_slides,
+                                }
+                            else:
+                                render_out = renderer.render_story_assets(
+                                    story=story,
+                                    brief=brief,
+                                    news_photo_uri=news_photo_uri,
+                                    character_uri=char_uri,
+                                    cycle_index=idx + picked,
+                                    out_dir=cfg.output_dir / lang,
+                                    settings=cfg,
+                                    post_size=post_size,
+                                    template_override=tpl_override,
+                                    second_photo_uri=second_photo_uri,
+                                )
+                            reel_info = {"reel_mp4": None, "music_track": ""}
 
                         caption_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_caption.txt"
                         caption_path.write_text(
                             (
-                                f"TEMPLATE: {render_out['template']} | REGION: {story.get('region', 'india')} | PILLAR: {brief['pillar']} | AI: {brief.get('ai_provider', '')}\n"
+                                f"FORMAT: {assigned_format.upper()} | TEMPLATE: {render_out['template']} | REGION: {story.get('region', 'india')} | PILLAR: {brief['pillar']} | AI: {brief.get('ai_provider', '')}\n"
                                 f"SOURCE: {story.get('primary_source', '')} | SCORE: {story.get('psychology_score', '')}\n"
                                 f"HEADLINE: {brief['headline_top']} // {brief['headline_highlight']}\n"
                                 f"SUBHEADLINE: {brief['subheadline']}\n"
@@ -782,36 +839,11 @@ def _execute_cycle_languages(
                             encoding="utf-8",
                         )
 
-                        reel_mp4_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_reel.mp4"
-                        intel_meta = story.get("_intel") or {}
-                        if not is_carousel and tpl_override != "morning_zennews":
-                            reel_info = build_12s_multibeat_reel(
-                                out_mp4=reel_mp4_path,
-                                brief=brief,
-                                photo_path=render_out.get("reel_frame_png"),
-                                music_dir=cfg.music_dir,
-                                category=str(intel_meta.get("category") or story.get("category") or "national_news"),
-                                is_breaking=bool(intel_meta.get("is_breaking", False)),
-                                language=lang,
-                                brand_name=cfg.brand_name,
-                                cycle_index=music_idx,
-                            )
-                        else:
-                            reel_info = build_reel_mp4(
-                                frame_png=render_out["reel_frame_png"],
-                                music_dir=cfg.music_dir,
-                                out_mp4=reel_mp4_path,
-                                pillar=brief["pillar"],
-                                cycle_index=music_idx,
-                                duration_seconds=cfg.reel_duration_seconds,
-                            )
-                        state["music_index"] = music_idx + 1
-
                         qc = run_post_qc(
                             story=story,
                             brief=brief,
-                            post_png=render_out.get("post_png"),
-                            reel_mp4=reel_info.get("reel_mp4"),
+                            post_png=render_out.get("post_png") if assigned_format != "reel" else None,
+                            reel_mp4=reel_info.get("reel_mp4") if assigned_format == "reel" else None,
                             expected_size=post_size,
                         )
                         if not qc.passed:
@@ -824,19 +856,20 @@ def _execute_cycle_languages(
                         carousel_public_urls: list[str] = []
                         temp_keys: list[str] = []
                         if store.enabled:
-                            if is_carousel:
+                            if assigned_format == "carousel":
                                 for s_idx, s_path in enumerate(render_out["carousel_slides"], start=1):
                                     c_key = f"posts/{lang}/{sid}_carousel_{s_idx:02d}.png"
                                     carousel_public_urls.append(store.upload_media(s_path, c_key, "image/png"))
                                     temp_keys.append(c_key)
                                 post_public_url = carousel_public_urls[0] if carousel_public_urls else ""
-                            else:
+                            elif assigned_format == "post":
                                 post_key = f"posts/{lang}/{sid}_{render_out['template']}.png"
                                 post_public_url = store.upload_media(render_out["post_png"], post_key, "image/png")
                                 temp_keys.append(post_key)
-                            reel_key = f"reels/{lang}/{sid}_{render_out['template']}.mp4"
-                            reel_public_url = store.upload_media(reel_info["reel_mp4"], reel_key, "video/mp4")
-                            temp_keys.append(reel_key)
+                            elif assigned_format == "reel" and reel_info.get("reel_mp4"):
+                                reel_key = f"reels/{lang}/{sid}_{render_out['template']}.mp4"
+                                reel_public_url = store.upload_media(reel_info["reel_mp4"], reel_key, "video/mp4")
+                                temp_keys.append(reel_key)
 
                         ig_post_id = ""
                         ig_reel_id = ""
@@ -849,21 +882,18 @@ def _execute_cycle_languages(
                         )
 
                         if can_publish and scheduled and store.enabled:
-                            intel_meta = story.get("_intel") or {}
                             base_payload = {
                                 "caption": brief["caption"],
-                                "audio_name": f"{cfg.brand_name} • {reel_info['music_track']}",
+                                "audio_name": f"{cfg.brand_name} • {reel_info.get('music_track') or 'Original Audio'}",
                                 "temp_keys": temp_keys,
                             }
-                            if cfg.publish_mode in ("post", "reel_and_post") and (
-                                (is_carousel and len(carousel_public_urls) >= 2) or post_public_url
-                            ):
+                            if assigned_format == "carousel" and len(carousel_public_urls) >= 2:
                                 store.enqueue_post({
                                     "story_id": sid,
                                     "language": lang,
                                     "category": intel_meta.get("category", "national_news"),
                                     "score": int(intel_meta.get("score", 70)),
-                                    "format": "carousel" if (is_carousel and len(carousel_public_urls) >= 2) else "post",
+                                    "format": "carousel",
                                     "status": "approved",
                                     "is_breaking": bool(intel_meta.get("is_breaking", False)),
                                     "priority": 10 if intel_meta.get("is_breaking") else 0,
@@ -873,7 +903,23 @@ def _execute_cycle_languages(
                                         "carousel_public_urls": carousel_public_urls,
                                     },
                                 })
-                            if cfg.publish_mode in ("reel", "reel_and_post") and reel_public_url:
+                            elif assigned_format == "post" and post_public_url:
+                                store.enqueue_post({
+                                    "story_id": sid,
+                                    "language": lang,
+                                    "category": intel_meta.get("category", "national_news"),
+                                    "score": int(intel_meta.get("score", 70)),
+                                    "format": "post",
+                                    "status": "approved",
+                                    "is_breaking": bool(intel_meta.get("is_breaking", False)),
+                                    "priority": 10 if intel_meta.get("is_breaking") else 0,
+                                    "payload": {
+                                        **base_payload,
+                                        "post_public_url": post_public_url,
+                                        "carousel_public_urls": [],
+                                    },
+                                })
+                            elif assigned_format == "reel" and reel_public_url:
                                 store.enqueue_post({
                                     "story_id": sid,
                                     "language": lang,
@@ -895,28 +941,27 @@ def _execute_cycle_languages(
                                     "Cannot publish to Instagram: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
                                     "are required to host temporary public media URLs."
                                 )
-                            if cfg.publish_mode in ("post", "reel_and_post"):
-                                if is_carousel and len(carousel_public_urls) >= 2:
-                                    ig_post_id = publish_carousel_post(
-                                        ig_creds["ig_user_id"],
-                                        ig_token,
-                                        carousel_public_urls,
-                                        brief["caption"],
-                                    )
-                                elif post_public_url:
-                                    ig_post_id = publish_image_post(
-                                        ig_creds["ig_user_id"],
-                                        ig_token,
-                                        post_public_url,
-                                        brief["caption"],
-                                    )
-                            if cfg.publish_mode in ("reel", "reel_and_post") and reel_public_url:
+                            if assigned_format == "carousel" and len(carousel_public_urls) >= 2:
+                                ig_post_id = publish_carousel_post(
+                                    ig_creds["ig_user_id"],
+                                    ig_token,
+                                    carousel_public_urls,
+                                    brief["caption"],
+                                )
+                            elif assigned_format == "post" and post_public_url:
+                                ig_post_id = publish_image_post(
+                                    ig_creds["ig_user_id"],
+                                    ig_token,
+                                    post_public_url,
+                                    brief["caption"],
+                                )
+                            elif assigned_format == "reel" and reel_public_url:
                                 ig_reel_id = publish_reel(
                                     ig_creds["ig_user_id"],
                                     ig_token,
                                     reel_public_url,
                                     brief["caption"],
-                                    audio_name=f"{cfg.brand_name} • {reel_info['music_track']}",
+                                    audio_name=f"{cfg.brand_name} • {reel_info.get('music_track') or 'Original Audio'}",
                                     share_to_feed=True,
                                 )
                             if not (ig_post_id or ig_reel_id):
@@ -941,14 +986,15 @@ def _execute_cycle_languages(
                             "ai_provider": brief.get("ai_provider", ""),
                             "character_provider": char_provider,
                             "source_image_url": (resolved_meta[0].get("url") if resolved_meta and resolved_meta[0].get("url") else story.get("image_url", "")),
-                            "music_track": reel_info["music_track"],
-                            "post_image_url": post_public_url or str(render_out["post_png"]),
-                            "reel_video_url": reel_public_url or str(reel_info["reel_mp4"]),
+                            "music_track": reel_info.get("music_track", ""),
+                            "post_image_url": post_public_url or (str(render_out["post_png"]) if render_out.get("post_png") else ""),
+                            "reel_video_url": reel_public_url or (str(reel_info["reel_mp4"]) if reel_info.get("reel_mp4") else ""),
                             "ig_post_media_id": ig_post_id,
                             "ig_reel_media_id": ig_reel_id,
                             "status": status,
                             "published_at": datetime.now(timezone.utc).isoformat() if status == "published" else None,
                         }
+                        cycle_formats.append(assigned_format)
                         store.save_generated_post(record)
                         if not can_publish or status == "published":
                             local_processed.add(dedupe_key)
@@ -1024,8 +1070,8 @@ def publish_next_from_queue(
     for lang in languages:
         queue_items = store.get_approved_queue(lang)
         daily_counts = store.get_daily_publish_counts(lang, day_start_utc_iso)
-        last_pub = store.get_last_published_at(lang)
-        decision = select_next_eligible_item(queue_items, daily_counts, last_pub, now)
+        last_pub, last_fmt = store.get_last_published_info(lang)
+        decision = select_next_eligible_item(queue_items, daily_counts, last_pub, now, last_published_format=last_fmt)
         if not decision.eligible or not decision.item:
             skipped_reasons[lang] = decision.reason
             continue
