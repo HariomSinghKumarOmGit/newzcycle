@@ -582,6 +582,31 @@ class SupabaseStore:
             log.warning("get_daily_publish_counts failed: %s", exc)
         return counts
 
+    def get_latest_category_weights(self, language: str) -> dict[str, float]:
+        """Return the latest 7-day category performance weights for a language."""
+        if not self.enabled:
+            return {}
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/account_analytics",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "select": "category_weights",
+                    "order": "metric_date.desc",
+                    "limit": "1",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                rows = resp.json()
+                raw = (rows[0].get("category_weights") if rows else {}) or {}
+                if isinstance(raw, dict):
+                    return {str(k): float(v) for k, v in raw.items()}
+        except Exception as exc:
+            log.warning("get_latest_category_weights failed: %s", exc)
+        return {}
+
     def get_last_published_info(self, language: str) -> tuple[datetime | None, str | None]:
         """Return (published_at, format) of the most recently published queue item for a language."""
         if not self.enabled:

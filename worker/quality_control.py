@@ -89,12 +89,47 @@ def check_video_qc(
     return errors
 
 
+_BAD_IMAGE_HINTS = (
+    "placeholder", "default-logo", "site-logo", "favicon", "avatar", "blank.", "no-image", "1x1",
+)
+
+
+def check_text_image_consistency(
+    story: dict[str, Any],
+    brief: dict[str, Any],
+    resolved_meta: list[dict[str, str]] | None = None,
+) -> list[str]:
+    """Check for obvious placeholder/logo images or strong headline-vs-image-caption mismatch."""
+    errors: list[str] = []
+    meta_list = resolved_meta or []
+    for m in meta_list:
+        url = str(m.get("url") or "").lower()
+        if any(hint in url for hint in _BAD_IMAGE_HINTS):
+            errors.append("placeholder_or_logo_image")
+            break
+
+    # If image metadata has explicit caption/alt text, check basic overlap when both have >=4 content words
+    headline_text = f"{story.get('title', '')} {brief.get('headline_top', '')} {brief.get('headline_highlight', '')}".lower()
+    h_tokens = {w for w in headline_text.split() if len(w) >= 4}
+    for m in meta_list:
+        alt = str(m.get("alt") or m.get("caption") or "").lower().strip()
+        a_tokens = {w for w in alt.split() if len(w) >= 4}
+        if len(h_tokens) >= 4 and len(a_tokens) >= 4 and not (h_tokens & a_tokens):
+            # Only flag if neither entities nor any 4+ char content words overlap
+            entities = {str(e).lower() for e in (story.get("entities") or []) if len(str(e)) >= 3}
+            if not (entities & a_tokens):
+                errors.append("text_image_mismatch")
+                break
+    return errors
+
+
 def run_post_qc(
     story: dict[str, Any],
     brief: dict[str, Any],
     post_png: Path | None = None,
     reel_mp4: Path | None = None,
     expected_size: tuple[int, int] = (1080, 1920),
+    resolved_meta: list[dict[str, str]] | None = None,
 ) -> QCResult:
     """Run Automated Quality Control checks before queueing/publishing."""
     failures: list[str] = []
@@ -120,9 +155,10 @@ def run_post_qc(
     if story.get("verification_status") == "unverified":
         failures.append("unverified_claim")
 
-    # 4. Photograph check
+    # 4. Photograph & text-image consistency check
     if not (story.get("image_url") or story.get("image_candidates")):
         failures.append("missing_photograph")
+    failures.extend(check_text_image_consistency(story, brief, resolved_meta))
 
     # 5. Rendered Image QC
     if post_png is not None:
@@ -137,7 +173,7 @@ def run_post_qc(
 
     if any(f.startswith(("missing_source", "unverified_claim")) for f in failures):
         action = "hold"
-    elif any(f.startswith(("missing_photograph", "low_resolution_image")) for f in failures):
+    elif any(f.startswith(("missing_photograph", "low_resolution_image", "placeholder_or_logo_image", "text_image_mismatch")) for f in failures):
         action = "reject"
     else:
         action = "regenerate"

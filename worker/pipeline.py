@@ -550,6 +550,7 @@ def _execute_cycle_languages(
                 else ""
             )
             recent_stories_48h = store.get_recent_stories_48h(lang) if store.enabled else []
+            cat_weights = store.get_latest_category_weights(lang) if store.enabled else {}
 
             seen_titles: list[str] = list(local_titles.get(lang, []))
             seen_urls: set[str] = set()
@@ -611,6 +612,7 @@ def _execute_cycle_languages(
                     st["verification_status"] = intel.verification_status
                     st["_intel"] = {
                         "score": intel.score,
+                        "weighted_score": round(intel.score * cat_weights.get(intel.category, 1.0), 2),
                         "category": intel.category,
                         "is_breaking": intel.is_breaking,
                         "decision": intel.decision,
@@ -635,12 +637,12 @@ def _execute_cycle_languages(
                     else:
                         fallback_pool.append((idx, st))
 
-                # Fresh stories (<= 48h) and highest intelligence scores first inside each bucket
+                # Fresh stories (<= 48h) and highest analytics-weighted intelligence scores first
                 preferred_pool.sort(
                     key=lambda pair: (
                         float(pair[1].get("hours_old", 6.0)) > 48.0,
                         not bool((pair[1].get("_intel") or {}).get("is_breaking")),
-                        -int((pair[1].get("_intel") or {}).get("score", 0)),
+                        -float((pair[1].get("_intel") or {}).get("weighted_score", 0)),
                         pair[0],
                     )
                 )
@@ -648,7 +650,7 @@ def _execute_cycle_languages(
                     key=lambda pair: (
                         float(pair[1].get("hours_old", 6.0)) > 48.0,
                         not bool((pair[1].get("_intel") or {}).get("is_breaking")),
-                        -int((pair[1].get("_intel") or {}).get("score", 0)),
+                        -float((pair[1].get("_intel") or {}).get("weighted_score", 0)),
                         pair[0],
                     )
                 )
@@ -845,10 +847,22 @@ def _execute_cycle_languages(
                             post_png=render_out.get("post_png") if assigned_format != "reel" else None,
                             reel_mp4=reel_info.get("reel_mp4") if assigned_format == "reel" else None,
                             expected_size=post_size,
+                            resolved_meta=resolved_meta,
                         )
                         if not qc.passed:
                             log.warning("[%s] QC failed (%s) for %s: %s", lang, qc.action, sid, qc.failures)
                             errors.append(f"[{lang}] QC failed ({qc.action}) for {sid}: {', '.join(qc.failures)}")
+                            if store.enabled:
+                                store.enqueue_post({
+                                    "story_id": sid,
+                                    "language": lang,
+                                    "category": intel_meta.get("category", "national_news"),
+                                    "score": int(intel_meta.get("score", 70)),
+                                    "format": assigned_format,
+                                    "status": "held" if qc.action == "hold" else "failed",
+                                    "is_breaking": bool(intel_meta.get("is_breaking", False)),
+                                    "last_error": ", ".join(qc.failures)[:400],
+                                })
                             continue
 
                         post_public_url = ""
