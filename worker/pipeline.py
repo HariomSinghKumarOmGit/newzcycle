@@ -354,13 +354,34 @@ def run_cycle(
         _save_local_ledger(ledger_path, local_processed)
     _save_local_titles(titles_path, local_titles)
 
-    published_count = sum(1 for r in results if r.get("status") == "published")
-    if errors and (len(results) == 0 or len(errors) >= 2 or (publish and published_count == 0)):
+    queue_published_count = 0
+    if scheduled and publish and store.enabled:
+        try:
+            from twitter_video_reel import ingest_twitter_reels_to_queue
+
+            tw_counts = ingest_twitter_reels_to_queue(store, languages=languages, daily_target=2, cfg=cfg)
+            if any(tw_counts.values()):
+                log.info("Enqueued Twitter/X branded reels: %s", tw_counts)
+        except Exception as tw_exc:
+            log.warning("Twitter/X reel ingestion skipped: %s", tw_exc)
+
+        try:
+            pub_res = publish_next_from_queue(languages=languages, now_local=now_local)
+            queue_published_count = int(pub_res.get("published", 0))
+            if queue_published_count > 0:
+                log.info("Smart queue published %d item(s): %s", queue_published_count, pub_res.get("items"))
+            elif pub_res.get("skipped"):
+                log.info("Smart queue status: %s", pub_res["skipped"])
+        except Exception as pub_exc:
+            log.warning("Smart queue publish step failed: %s", pub_exc)
+
+    published_count = sum(1 for r in results if r.get("status") == "published") + queue_published_count
+    if errors and (len(results) == 0 or len(errors) >= 2 or (publish and published_count == 0 and not scheduled)):
         state["consecutive_error_runs"] = int(state.get("consecutive_error_runs", 0)) + 1
     elif len(results) > 0 and not errors:
         state["consecutive_error_runs"] = 0
 
-    if scheduled and (published_count > 0 if publish else len(results) > 0):
+    if scheduled and (len(results) > 0 or queue_published_count > 0):
         state["last_scheduled_slot"] = slot_id
 
     state["last_run_at"] = datetime.now(timezone.utc).isoformat()
