@@ -343,6 +343,7 @@ def run_cycle(
             now_local=effective_local,
             results=results,
             errors=errors,
+            scheduled=scheduled,
         )
     except Exception as exc:
         msg = f"Pipeline fatal error: {exc}"
@@ -505,6 +506,7 @@ def _execute_cycle_languages(
     now_local: datetime,
     results: list[dict[str, Any]],
     errors: list[str],
+    scheduled: bool = False,
 ) -> None:
     """Run scraping, AI generation, 9:16 rendering, and optional IG publishing per language."""
     today_str = now_local.strftime("%Y-%m-%d")
