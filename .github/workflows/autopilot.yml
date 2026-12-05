@@ -5,8 +5,8 @@ on:
     # Every hour from 4:00 AM to 00:00 AM IST (:02 IST = :32 UTC; GitHub Actions cron is UTC-only)
     - cron: "32 22-23 * * *"
     - cron: "32 0-18 * * *"
-    # 2nd Tuesday of the month Carousel check (05:00 UTC = 10:30 AM IST every Tuesday; job runs only on days 8-14)
-    - cron: "0 5 * * 2"
+    # Daily 6:00 PM IST Carousel (12:30 UTC = 18:00 IST)
+    - cron: "30 12 * * *"
   repository_dispatch:
     types: [autopilot-hourly]
   workflow_dispatch:
@@ -42,7 +42,7 @@ permissions:
 
 jobs:
   run-pipeline:
-    if: github.event_name != 'schedule' || github.event.schedule != '0 5 * * 2'
+    if: github.event_name != 'schedule' || github.event.schedule != '30 12 * * *'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
@@ -87,7 +87,7 @@ jobs:
           python3 pipeline.py $FLAGS
 
   run-second-tuesday-carousel:
-    if: github.event.schedule == '0 5 * * 2'
+    if: github.event.schedule == '30 12 * * *'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
@@ -96,29 +96,21 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 25
     steps:
-      - name: Check if today is the 2nd Tuesday of the month (IST day 8-14)
+      - name: Pick daily carousel style
         id: check_day
         run: |
           IST_DAY=$(TZ=Asia/Kolkata date +%-d)
-          IST_MONTH=$(TZ=Asia/Kolkata date +%-m)
           echo "ist_day=$IST_DAY"
-          if [ "$IST_DAY" -ge 8 ] && [ "$IST_DAY" -le 14 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            if [ $((IST_MONTH % 2)) -eq 1 ]; then
-              echo "style=style1_carousel" >> "$GITHUB_OUTPUT"
-            else
-              echo "style=style2_carousel" >> "$GITHUB_OUTPUT"
-            fi
+          if [ $((IST_DAY % 2)) -eq 1 ]; then
+            echo "style=style1_carousel" >> "$GITHUB_OUTPUT"
           else
-            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "style=style2_carousel" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout repository
-        if: steps.check_day.outputs.run == 'true'
         uses: actions/checkout@v4
 
-      - name: Generate & Publish 2nd-Tuesday 6-Slide Magazine Carousel
-        if: steps.check_day.outputs.run == 'true'
+      - name: Generate & Publish Daily 6 PM IST 6-Slide Magazine Carousel
         working-directory: worker
         env:
           BRAND_NAME: ${{ vars.BRAND_NAME || 'ZENNEWS' }}
