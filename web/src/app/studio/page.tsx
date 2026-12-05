@@ -28,6 +28,7 @@ const TEMPLATE_OPTIONS = [
   { id: "morning_zennews", label: "Morning Broadsheet (ZENNEWS)" },
   { id: "regular_news", label: "Regular News (2-Img + Big Text)" },
   { id: "tweet_news", label: "Tweet / Quote Card (Soft Portrait Fade)" },
+  { id: "twitter_reel", label: "Twitter / X Viral Video Reel (9:16)" },
   { id: "breaking_spotlight", label: "Breaking Spotlight (Dark Condensed)" },
   { id: "classic_carousel", label: "Classic Carousel (Cover + Bullets + CTA)" },
   { id: "auto", label: "Auto Cycle Single Templates" },

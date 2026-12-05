@@ -938,20 +938,44 @@ class StudioRenderer:
         if self._pw:
             self._pw.stop()
 
-    def render_html_to_png(self, html_doc: str, out_path: Path, width: int, height: int) -> Path:
+    def render_html_to_png(
+        self,
+        html_doc: str,
+        out_path: Path,
+        width: int,
+        height: int,
+        omit_background: bool = False,
+    ) -> Path:
+        path, _ = self.render_html_to_png_with_box(
+            html_doc, out_path, width, height, selector=None, omit_background=omit_background
+        )
+        return path
+
+    def render_html_to_png_with_box(
+        self,
+        html_doc: str,
+        out_path: Path,
+        width: int,
+        height: int,
+        selector: str | None = None,
+        omit_background: bool = False,
+    ) -> tuple[Path, dict[str, float] | None]:
         assert self._browser is not None, "StudioRenderer must be used as a context manager"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         page = self._browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
+        box: dict[str, float] | None = None
         try:
             page.set_content(html_doc, wait_until="domcontentloaded", timeout=20000)
             page.evaluate(
                 "() => document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 4000))]) : Promise.resolve()"
             )
             page.wait_for_timeout(300)
-            page.screenshot(path=str(out_path), type="png")
+            if selector:
+                box = page.locator(selector).bounding_box()
+            page.screenshot(path=str(out_path), type="png", omit_background=omit_background)
         finally:
             page.close()
-        return out_path
+        return out_path, box
 
     def render_story_assets(
         self,

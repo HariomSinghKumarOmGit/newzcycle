@@ -11,23 +11,38 @@ function secretsMatch(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function getAlignedIstSlot(now = new Date()): { slot: string; istHour: number } {
-  // IST = UTC+05:30; +5m absorbs small pre-hour trigger jitter without shifting delayed runs into next hour
+function getAlignedIstSlot(
+  startHour: number,
+  endHour: number,
+  intervalHours: number,
+  now = new Date()
+): { slot: string; istHour: number } {
+  // IST = UTC+05:30; +5m absorbs small pre-slot trigger jitter without shifting delayed runs into next slot
   const istAlignedMs = now.getTime() + (5 * 60 + 30 + 5) * 60_000;
   const d = new Date(istAlignedMs);
   const yyyy = d.getUTCFullYear();
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  return { slot: `${yyyy}-${mm}-${dd}-${hh}`, istHour: d.getUTCHours() };
+  const istHour = d.getUTCHours();
+  const step = Math.max(1, intervalHours);
+  const clamped = Math.max(startHour, Math.min(endHour, istHour));
+  const bucketHour =
+    istHour < 4
+      ? istHour
+      : startHour + Math.floor((clamped - startHour) / step) * step;
+  const hh = String(bucketHour).padStart(2, "0");
+  return { slot: `${yyyy}-${mm}-${dd}-${hh}`, istHour };
 }
 
-function isWithinIstWindow(hour: number, startHour: number, endHour: number): boolean {
-  if (startHour <= endHour) {
-    return hour >= startHour && hour <= endHour;
-  }
-  // Wraps past midnight (e.g. 4 AM .. 00:00 AM -> hours 4..23 and 0)
-  return hour >= startHour || hour <= endHour;
+function isQuietIstHour(hour: number): boolean {
+  return hour >= 0 && hour < 4;
+}
+
+function isWithinSmartSlot(hour: number, startHour: number, endHour: number, intervalHours: number): boolean {
+  if (isQuietIstHour(hour)) return false;
+  if (hour < startHour || hour > endHour) return false;
+  const step = Math.max(1, intervalHours);
+  return (hour - startHour) % step === 0;
 }
 
 async function handleCron(req: NextRequest) {
@@ -49,15 +64,19 @@ async function handleCron(req: NextRequest) {
   }
 
   const force = req.nextUrl.searchParams.get("force") === "true";
-  const { slot, istHour } = getAlignedIstSlot();
   const startHour = Number(process.env.SCHEDULE_START_HOUR ?? 4);
-  const endHour = Number(process.env.SCHEDULE_END_HOUR ?? 0);
+  const endHour = Number(process.env.SCHEDULE_END_HOUR ?? 22);
+  const intervalHours = Math.max(1, Number(process.env.SCHEDULE_INTERVAL_HOURS ?? 2));
+  const { slot, istHour } = getAlignedIstSlot(startHour, endHour, intervalHours);
 
-  if (!force && !isWithinIstWindow(istHour, startHour, endHour)) {
+  if (!force && !isWithinSmartSlot(istHour, startHour, endHour, intervalHours)) {
+    const reason = isQuietIstHour(istHour)
+      ? "Quiet hours (12:00 AM-4:00 AM IST)"
+      : `Outside ${startHour}:00-${endHour}:00 every-${intervalHours}h IST Smart Scheduler slot`;
     return NextResponse.json({
       ok: true,
       skipped: true,
-      reason: `Outside ${startHour}:00-${endHour}:00 IST window`,
+      reason,
       slot,
       ist_hour: istHour,
     });

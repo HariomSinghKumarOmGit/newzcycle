@@ -7,7 +7,7 @@ Automated cycled pipeline that scrapes Indian & Global news (with real event pho
 - `worker/` — Cloud Python pipeline (`news_extractor.py`, `ai_director.py`, `post_renderer.py`, `music_and_reel.py`, `ig_publisher.py`, `supabase_store.py`, `pipeline.py`, `server.py`)
 - `web/` — Next.js App Router Dashboard & Admin Panel for **Vercel Free Hobby Plan**
 - `supabase/migrations/001_schema.sql` — Postgres schema + RLS policies + `ig-media` public temp Storage bucket
-- `.github/workflows/autopilot.yml` — **100% Free GitHub Actions Cron** (hourly 4:00 AM–00:00 AM IST + 2nd-Tuesday magazine carousel + `workflow_dispatch` / `repository_dispatch`)
+- `.github/workflows/autopilot.yml` — **100% Free GitHub Actions Cron** (spaced Smart Scheduler every 2h 4:00 AM–10:00 PM IST, quiet hours 12:00 AM–4:00 AM IST, daily 6:00 PM IST 6-slide magazine carousel + `workflow_dispatch` / `repository_dispatch`)
 - `Dockerfile`, `render.yaml`, `railway.json` — One-click cloud worker deployment on **Render Free Tier** or **Railway**
 
 ## 100% Free Cloud Deployment Guide (Runs for Months Unattended)
@@ -23,7 +23,7 @@ Automated cycled pipeline that scrapes Indian & Global news (with real event pho
 3. Sign up once on your deployed URL — the first user is automatically promoted to `admin` by the SQL trigger, unlocking the **Admin Panel** (per-user `news_en` / `news_hi` permissions and IG connection settings).
 
 ### 3. Worker Execution (GitHub Actions Cron + Render/Railway)
-- **GitHub Actions (Recommended for $0 forever):** Add your secrets (`GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `META_APP_ID`, `META_APP_SECRET`, `IG_EN_USER_ID`, `IG_EN_ACCESS_TOKEN`, `IG_HI_USER_ID`, `IG_HI_ACCESS_TOKEN`) to GitHub Repository Secrets. `.github/workflows/autopilot.yml` schedules hourly runs from 4:00 AM to 00:00 AM IST (`:02` IST) and can also be triggered reliably on exact schedule via `/api/cron/autopilot?secret=<CRON_SECRET>` (from an external cron like cron-job.org using `GITHUB_REPO` + `GITHUB_TOKEN` on Vercel).
+- **GitHub Actions (Recommended for $0 forever):** Add your secrets (`GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `META_APP_ID`, `META_APP_SECRET`, `IG_EN_USER_ID`, `IG_EN_ACCESS_TOKEN`, `IG_HI_USER_ID`, `IG_HI_ACCESS_TOKEN`) to GitHub Repository Secrets. `.github/workflows/autopilot.yml` schedules spaced Smart Scheduler runs every 2 hours from 4:00 AM to 10:00 PM IST (`:02` IST, quiet 12 AM–4 AM IST, enforcing 4 Reels + 2 Posts + 1 Carousel + 2 X Reels/day per language) plus a daily 6:00 PM IST carousel, and can also be triggered on exact schedule via `/api/cron/autopilot?secret=<CRON_SECRET>` (from an external cron like cron-job.org using `GITHUB_REPO` + `GITHUB_TOKEN` on Vercel).
 - **Render / Railway (Optional instant webhook):** Deploy the root `Dockerfile` using `render.yaml` or `railway.json` and point Vercel's `WORKER_URL` + `WORKER_SECRET` to it.
 
 ### 4. Instagram Graph API + Auto-Music Note

@@ -653,9 +653,17 @@ class SupabaseStore:
             log.warning("reserve_queue_item failed: %s", exc)
             return False
 
-    def mark_queue_published(self, queue_id: str, instagram_media_id: str) -> None:
+    def mark_queue_published(
+        self,
+        queue_id: str,
+        instagram_media_id: str,
+        story_id: str = "",
+        language: str = "",
+        fmt: str = "",
+    ) -> None:
         if not self.enabled:
             return
+        now_iso = datetime.now(timezone.utc).isoformat()
         try:
             requests.patch(
                 f"{self.url}/rest/v1/publishing_queue",
@@ -663,11 +671,24 @@ class SupabaseStore:
                 params={"id": f"eq.{queue_id}"},
                 json={
                     "status": "published",
-                    "published_at": datetime.now(timezone.utc).isoformat(),
+                    "published_at": now_iso,
                     "instagram_media_id": instagram_media_id,
                 },
                 timeout=10,
             )
+            if story_id and language:
+                media_col = "ig_reel_media_id" if fmt in ("reel", "twitter_reel") else "ig_post_media_id"
+                requests.patch(
+                    f"{self.url}/rest/v1/generated_posts",
+                    headers=self._headers({"Prefer": "return=minimal"}),
+                    params={"story_id": f"eq.{story_id}", "language": f"eq.{language}"},
+                    json={
+                        "status": "published",
+                        "published_at": now_iso,
+                        media_col: instagram_media_id,
+                    },
+                    timeout=10,
+                )
         except Exception as exc:
             log.warning("mark_queue_published failed: %s", exc)
 

@@ -6,18 +6,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 3 Reels + 2 Posts per day
+# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 4 Reels + 2 Posts + 1 Carousel + 2 Twitter Reels per day
 DAILY_QUOTAS: dict[str, int] = {
-    "reel": 3,
+    "reel": 4,
     "post": 2,
-    "carousel": 2,  # shares the "post" daily cap via _effective_format_group
+    "carousel": 1,
     "twitter_reel": 2,
 }
 
 POST_FORMATS = {"post", "carousel"}
 REEL_FORMATS = {"reel", "twitter_reel"}
 
-MIN_GAP_MINUTES = 75          # 60-90 min breathing room between feed uploads
+MIN_GAP_MINUTES = 75          # 60-90 min between feed uploads
 BREAKING_GAP_MINUTES = 30     # Controlled breaking-news exception
 QUIET_HOURS_START = 0         # 12:00 AM
 QUIET_HOURS_END = 4           # 04:00 AM (exclusive)
@@ -38,6 +38,34 @@ class ScheduleDecision:
 def is_quiet_hours(now_local: datetime) -> bool:
     """Return True during 12 AM - 4 AM quiet period."""
     return QUIET_HOURS_START <= now_local.hour < QUIET_HOURS_END
+
+
+def is_scheduled_slot_hour(
+    hour: int,
+    start_hour: int = 4,
+    end_hour: int = 22,
+    interval_hours: int = 2,
+) -> bool:
+    """Return True when `hour` falls on a spaced Smart Scheduler slot (e.g. 4, 6, ..., 22)."""
+    step = max(1, interval_hours)
+    return start_hour <= hour <= end_hour and (hour - start_hour) % step == 0
+
+
+def get_scheduled_slot_id(
+    now_local: datetime,
+    start_hour: int = 4,
+    end_hour: int = 22,
+    interval_hours: int = 2,
+    jitter_minutes: int = 5,
+) -> tuple[str, datetime]:
+    """Compute the spaced slot ID (YYYY-MM-DD-HH) while absorbing small pre-slot trigger jitter."""
+    effective = now_local + timedelta(minutes=jitter_minutes)
+    if is_quiet_hours(effective):
+        return effective.strftime("%Y-%m-%d-%H"), effective
+    step = max(1, interval_hours)
+    clamped = max(start_hour, min(end_hour, effective.hour))
+    bucket_hour = start_hour + ((clamped - start_hour) // step) * step
+    return f"{effective.strftime('%Y-%m-%d')}-{bucket_hour:02d}", effective
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
@@ -86,18 +114,12 @@ def select_next_eligible_item(
         reverse=True,
     )
 
-    posts_used = int(daily_counts.get("post", 0)) + int(daily_counts.get("carousel", 0))
-
     for item in candidates:
         fmt = str(item.get("format") or "post")
-        if fmt in POST_FORMATS:
-            if posts_used >= DAILY_QUOTAS["post"]:
-                continue
-        else:
-            quota = DAILY_QUOTAS.get(fmt, 0)
-            used = int(daily_counts.get(fmt, 0))
-            if used >= quota:
-                continue
+        quota = DAILY_QUOTAS.get(fmt, 0)
+        used = int(daily_counts.get(fmt, 0))
+        if used >= quota:
+            continue
 
         # Check scheduled_at if set in the future
         sched_dt = _parse_iso(item.get("scheduled_at"))

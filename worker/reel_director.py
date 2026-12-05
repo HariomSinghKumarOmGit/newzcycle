@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import logging
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from music_and_reel import DEFAULT_FFMPEG, select_music_track
 
@@ -92,7 +93,68 @@ def _path_to_data_uri(path: Path | None) -> str:
     return f"data:{mime};base64,{b64}"
 
 
-def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
+def _decode_image(photo_uri: str = "", photo_path: Path | None = None) -> Image.Image | None:
+    """Decode a local path or data URI into an EXIF-oriented RGB Pillow image."""
+    try:
+        if photo_path and photo_path.exists():
+            with Image.open(photo_path) as im:
+                return ImageOps.exif_transpose(im).convert("RGB")
+        if photo_uri and photo_uri.startswith("data:") and ";base64," in photo_uri:
+            raw = base64.b64decode(photo_uri.split(";base64,", 1)[1])
+            with Image.open(io.BytesIO(raw)) as im:
+                return ImageOps.exif_transpose(im).convert("RGB")
+    except Exception as exc:
+        log.debug("Could not decode image geometry: %s", exc)
+    return None
+
+
+def _compute_subject_focal_point(img: Image.Image) -> tuple[float, float]:
+    """Estimate normalized (fx, fy) subject/face center using skin-tone + edge saliency."""
+    sample = img.resize((72, 72), Image.Resampling.BILINEAR)
+    ycc = list(sample.convert("YCbCr").getdata())
+    w, h = sample.size
+    total_w = 0.0
+    sum_x = 0.0
+    sum_y = 0.0
+
+    for y in range(1, h - 1):
+        row = y * w
+        ny = y / h
+        upper_bias = 1.35 if 0.10 <= ny <= 0.58 else 0.75
+        for x in range(1, w - 1):
+            lum, cb, cr = ycc[row + x]
+            lum_r = ycc[row + x + 1][0]
+            lum_d = ycc[row + w + x][0]
+            edge = abs(lum - lum_r) + abs(lum - lum_d)
+            is_skin = (77 <= cb <= 127) and (133 <= cr <= 173)
+            score = (edge * 0.6 + (48.0 if is_skin else 0.0)) * upper_bias
+            if score > 6.0:
+                total_w += score
+                sum_x += (x / w) * score
+                sum_y += ny * score
+
+    if total_w <= 1e-6:
+        return 0.50, 0.35
+    fx = max(0.15, min(0.85, sum_x / total_w))
+    fy = max(0.15, min(0.75, sum_y / total_w))
+    return fx, fy
+
+
+def _fit_photo_box(img_w: int, img_h: int, max_w: int = 920, max_h: int = 920) -> tuple[int, int]:
+    """Compute exact aspect-preserving display dimensions inside the safe photo stage."""
+    if img_w <= 0 or img_h <= 0:
+        return max_w, int(max_w * 9 / 16)
+    scale = min(max_w / img_w, max_h / img_h)
+    return max(1, round(img_w * scale)), max(1, round(img_h * scale))
+
+
+def _base_html(
+    theme: dict[str, Any],
+    language: str,
+    body_html: str,
+    transparent: bool = False,
+    include_top_bar: bool = True,
+) -> str:
     font_family = (
         "'Noto Sans Devanagari', 'Inter', sans-serif"
         if language == "hi"
@@ -103,6 +165,15 @@ def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
         if language == "hi"
         else "'Playfair Display', 'Inter', serif"
     )
+    bg_css = "transparent" if transparent else theme["bg_hex"]
+    canvas_bg_css = (
+        "transparent"
+        if transparent
+        else (
+            f"radial-gradient(circle at 20% 15%, {theme['accent_soft']}, transparent 55%), "
+            f"linear-gradient(170deg, {theme['bg_hex']} 0%, #05070B 100%)"
+        )
+    )
     return f"""<!DOCTYPE html>
 <html lang="{language}">
 <head>
@@ -112,17 +183,27 @@ def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     width: 1080px; height: 1920px; overflow: hidden;
-    background: {theme['bg_hex']}; color: #FFFFFF;
+    background: {bg_css}; color: #FFFFFF;
     font-family: {font_family};
   }}
   .canvas {{
     position: relative; width: 1080px; height: 1920px; overflow: hidden;
-    background: radial-gradient(circle at 20% 15%, {theme['accent_soft']}, transparent 55%),
-                linear-gradient(170deg, {theme['bg_hex']} 0%, #05070B 100%);
+    background: {canvas_bg_css};
   }}
-  .bg-photo {{
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: cover; object-position: center;
+  .photo-stage {{
+    position: absolute; left: 72px; right: 88px; top: 250px; height: 930px;
+    display: flex; align-items: center; justify-content: center; z-index: 5;
+  }}
+  .photo-card {{
+    display: flex; align-items: center; justify-content: center;
+    max-width: 100%; max-height: 100%;
+    border-radius: 26px; overflow: hidden;
+    border: 4px solid rgba(255,255,255,0.22);
+    box-shadow: 0 28px 72px rgba(0,0,0,0.60);
+    background: rgba(10, 12, 18, 0.55);
+  }}
+  .photo-card img {{
+    display: block; width: 100%; height: 100%; object-fit: contain;
   }}
   .bg-photo-blur {{
     position: absolute; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px);
@@ -185,8 +266,8 @@ def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
   }}
   .lower-third {{
     position: absolute; left: 0; right: 0; bottom: 0; z-index: 12;
-    padding: 160px 125px 340px 76px;
-    background: linear-gradient(180deg, rgba(6,8,13,0) 0%, rgba(6,8,13,0.72) 38%, rgba(6,8,13,0.96) 100%);
+    padding: 130px 125px 340px 76px;
+    background: linear-gradient(180deg, rgba(6,8,13,0) 0%, rgba(6,8,13,0.78) 38%, rgba(6,8,13,0.96) 100%);
   }}
   .lt-bar {{
     width: 96px; height: 8px; border-radius: 4px;
@@ -210,7 +291,7 @@ def _base_html(theme: dict[str, Any], language: str, body_html: str) -> str:
 </head>
 <body>
   <div class="canvas">
-    <div class="top-bar"></div>
+    {"" if not include_top_bar else '<div class="top-bar"></div>'}
     {body_html}
   </div>
 </body>
@@ -225,15 +306,20 @@ def _render_html_beat_frames(
     renderer: Any,
     language: str = "en",
     brand_name: str = "ZENNEWS",
-) -> list[Path]:
-    """Render 4 crisp 1080x1920 HTML/CSS beats using Playwright."""
+    photo_path: Path | None = None,
+) -> tuple[list[Path], Path | None]:
+    """Render 4 crisp 1080x1920 HTML/CSS beats (+ separate Beat 2 UI overlay) using Playwright."""
     theme = CATEGORY_THEMES.get(theme_key, CATEGORY_THEMES["breaking_news"])
     cat_label = theme["label_hi"] if language == "hi" else theme["label_en"]
     brand_label = f"{brand_name} {'HINDI' if language == 'hi' else ''}".strip()
 
-    h_top = html.escape(str(brief.get("headline_top") or "").strip())
-    h_hl = html.escape(str(brief.get("headline_highlight") or "").strip())
+    raw_h_top = str(brief.get("headline_top") or "").strip()
+    raw_h_hl = str(brief.get("headline_highlight") or "").strip()
+    plain_headline = f"{raw_h_top} {raw_h_hl}".strip() or "ZENNEWS UPDATE"
+    h_top = html.escape(raw_h_top)
+    h_hl = html.escape(raw_h_hl)
     full_headline = f"{h_top} <span class='hl'>{h_hl}</span>".strip() or "ZENNEWS UPDATE"
+    lt_size = 46 if len(plain_headline) > 85 else 54
     subhead = html.escape(str(brief.get("subheadline") or brief.get("kicker") or "").strip())
     bullets = [html.escape(str(b).strip()) for b in (brief.get("bullets") or []) if str(b).strip()][:3]
     if not bullets and subhead:
@@ -242,8 +328,26 @@ def _render_html_beat_frames(
         str(brief.get("debate_cta") or ("Follow for daily verified updates" if language == "en" else "रोज़ाना अपडेट के लिए फॉलो करें")).strip()
     )
 
-    bg_blur_tag = f'<img class="bg-photo-blur" src="{photo_uri}" />' if photo_uri else ""
-    bg_full_tag = f'<img class="bg-photo" src="{photo_uri}" />' if photo_uri else ""
+    decoded_img = _decode_image(photo_uri=photo_uri, photo_path=photo_path)
+    if decoded_img is not None:
+        fx, fy = _compute_subject_focal_point(decoded_img)
+        disp_w, disp_h = _fit_photo_box(decoded_img.width, decoded_img.height, max_w=920, max_h=920)
+        card_style = f"width:{disp_w}px;height:{disp_h}px;"
+        img_style = f"object-fit:cover;object-position:{fx * 100:.0f}% {fy * 100:.0f}%;"
+    else:
+        fx, fy = 0.50, 0.35
+        card_style = "width:920px;height:620px;"
+        img_style = "object-fit:contain;"
+
+    blur_pos = f"object-position:{fx * 100:.0f}% {fy * 100:.0f}%;"
+    bg_blur_tag = f'<img class="bg-photo-blur" style="{blur_pos}" src="{photo_uri}" />' if photo_uri else ""
+    photo_stage_tag = (
+        f'<div class="photo-stage"><div class="photo-card" style="{card_style}">'
+        f'<img src="{photo_uri}" style="{img_style}" />'
+        f"</div></div>"
+        if photo_uri
+        else ""
+    )
 
     ctx_label = "मुख्य बिंदु" if language == "hi" else "KEY DEVELOPMENTS"
     why_label = "यह क्यों महत्वपूर्ण है" if language == "hi" else "WHY IT MATTERS"
@@ -268,9 +372,13 @@ def _render_html_beat_frames(
       </div>
     </div>"""
 
-    # Beat 2: Full-bleed Photo + Lower-Third (Ken Burns zoom applied in FFmpeg)
-    b2_body = f"""
-    {bg_full_tag}
+    # Beat 2 Photo Layer: Uncropped framed photo over blurred ambient backdrop (animated in FFmpeg)
+    b2_photo_body = f"""
+    {bg_blur_tag}
+    {photo_stage_tag}"""
+
+    # Beat 2 Fixed UI Overlay: Stationary header + lower-third headline (never clipped by zoompan)
+    b2_ui_body = f"""
     <div class="safe" style="justify-content:flex-start;">
       <div class="brand-row">
         <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
@@ -279,7 +387,7 @@ def _render_html_beat_frames(
     </div>
     <div class="lower-third">
       <div class="lt-bar"></div>
-      <div class="lt-title">{full_headline}</div>
+      <div class="lt-title" style="font-size:{lt_size}px;">{full_headline}</div>
     </div>"""
 
     # Beat 3: Key Developments / Context Bullets
@@ -325,11 +433,28 @@ def _render_html_beat_frames(
 
     beat_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
-    for idx, body in enumerate((b1_body, b2_body, b3_body, b4_body), start=1):
+    for idx, (body, include_bar) in enumerate(
+        ((b1_body, True), (b2_photo_body, False), (b3_body, True), (b4_body, True)),
+        start=1,
+    ):
         out_p = beat_dir / f"beat_{idx}.png"
-        renderer.render_html_to_png(_base_html(theme, language, body), out_p, 1080, 1920)
+        renderer.render_html_to_png(
+            _base_html(theme, language, body, include_top_bar=include_bar),
+            out_p,
+            1080,
+            1920,
+        )
         paths.append(out_p)
-    return paths
+
+    beat_2_ui = beat_dir / "beat_2_ui.png"
+    renderer.render_html_to_png(
+        _base_html(theme, language, b2_ui_body, transparent=True, include_top_bar=True),
+        beat_2_ui,
+        1080,
+        1920,
+        omit_background=True,
+    )
+    return paths, beat_2_ui
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -374,7 +499,8 @@ def _render_pillow_fallback_beats(
     theme_key: str,
     language: str = "en",
     brand_name: str = "ZENNEWS",
-) -> list[Path]:
+    photo_uri: str = "",
+) -> tuple[list[Path], Path | None]:
     """Fallback Pillow renderer when no Playwright StudioRenderer is available."""
     W, H = 1080, 1920
     theme = CATEGORY_THEMES.get(theme_key, CATEGORY_THEMES["breaking_news"])
@@ -386,35 +512,62 @@ def _render_pillow_fallback_beats(
 
     f_badge, f_big, f_med, f_body = _load_font(32, True), _load_font(70, True), _load_font(48, True), _load_font(42, False)
     beat_dir.mkdir(parents=True, exist_ok=True)
-    bg_photo = None
-    if photo_path and photo_path.exists():
-        try:
-            with Image.open(photo_path) as im:
-                bg_photo = ImageOps.fit(im.convert("RGB"), (W, H), method=Image.Resampling.LANCZOS)
-        except Exception:
-            bg_photo = None
+
+    decoded = _decode_image(photo_uri=photo_uri, photo_path=photo_path)
+    bg_blur = None
+    if decoded is not None:
+        fx, fy = _compute_subject_focal_point(decoded)
+        fitted_blur = ImageOps.fit(decoded, (W, H), method=Image.Resampling.LANCZOS, centering=(fx, fy))
+        blurred = fitted_blur.filter(ImageFilter.GaussianBlur(radius=18))
+        bg_blur = Image.blend(blurred, Image.new("RGB", (W, H), bg), alpha=0.62)
 
     paths: list[Path] = []
-    for idx, (label, text, font_use, use_photo) in enumerate([
+    for idx, (label, text, font_use, is_photo_beat) in enumerate([
         (cat_label, headline, f_big, False),
         (cat_label, headline, f_med, True),
         ("KEY DEVELOPMENTS", subhead or headline, f_med, False),
         ("WHY IT MATTERS", cta, f_body, False),
     ], start=1):
-        img = bg_photo.copy() if (use_photo and bg_photo) else Image.new("RGB", (W, H), bg)
+        img = bg_blur.copy() if bg_blur is not None else Image.new("RGB", (W, H), bg)
         draw = ImageDraw.Draw(img)
-        draw.rectangle([(0, 0), (W, 14)], fill=accent)
-        y = 1320 if use_photo else 420
-        if use_photo:
-            draw.rectangle([(0, 1260), (W, H)], fill=bg)
-        draw.text((80, y - 90), label, font=f_badge, fill=accent)
-        for line in _wrap_lines(text, max_chars=24, max_lines=5):
-            draw.text((80, y), line, font=font_use, fill=txt_col)
-            y += 82
+        if is_photo_beat:
+            if decoded is not None:
+                disp_w, disp_h = _fit_photo_box(decoded.width, decoded.height, max_w=920, max_h=920)
+                card = decoded.resize((disp_w, disp_h), Image.Resampling.LANCZOS)
+                px = 532 - disp_w // 2
+                py = 715 - disp_h // 2
+                draw.rounded_rectangle(
+                    [(px - 4, py - 4), (px + disp_w + 4, py + disp_h + 4)],
+                    radius=22,
+                    outline=(255, 255, 255),
+                    width=4,
+                )
+                img.paste(card, (px, py))
+        else:
+            draw.rectangle([(0, 0), (W, 14)], fill=accent)
+            y = 420
+            draw.text((80, y - 90), label, font=f_badge, fill=accent)
+            for line in _wrap_lines(text, max_chars=24, max_lines=5):
+                draw.text((80, y), line, font=font_use, fill=txt_col)
+                y += 82
         p = beat_dir / f"beat_{idx}.png"
         img.save(p, "PNG")
         paths.append(p)
-    return paths
+
+    # Transparent stationary UI overlay for Beat 2
+    ui_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ui_draw = ImageDraw.Draw(ui_img)
+    ui_draw.rectangle([(0, 0), (W, 14)], fill=(*accent, 255))
+    ui_draw.text((80, 170), cat_label, font=f_badge, fill=(*accent, 255))
+    ui_draw.rectangle([(0, 1260), (W, H)], fill=(*bg, 235))
+    ui_draw.rectangle([(76, 1300), (172, 1308)], fill=(*accent, 255))
+    y = 1335
+    for line in _wrap_lines(headline, max_chars=24, max_lines=4):
+        ui_draw.text((76, y), line, font=f_med, fill=(*txt_col, 255))
+        y += 66
+    beat_2_ui = beat_dir / "beat_2_ui.png"
+    ui_img.save(beat_2_ui, "PNG")
+    return paths, beat_2_ui
 
 
 def build_12s_multibeat_reel(
@@ -440,7 +593,7 @@ def build_12s_multibeat_reel(
     resolved_uri = photo_uri or _path_to_data_uri(photo_path)
 
     if renderer is not None:
-        beats = _render_html_beat_frames(
+        beats, beat_2_ui = _render_html_beat_frames(
             beat_dir=beat_dir,
             brief=brief,
             photo_uri=resolved_uri,
@@ -448,25 +601,39 @@ def build_12s_multibeat_reel(
             renderer=renderer,
             language=language,
             brand_name=brand_name,
+            photo_path=photo_path,
         )
     else:
-        beats = _render_pillow_fallback_beats(
+        beats, beat_2_ui = _render_pillow_fallback_beats(
             beat_dir=beat_dir,
             brief=brief,
             photo_path=photo_path,
             theme_key=theme_key,
             language=language,
             brand_name=brand_name,
+            photo_uri=resolved_uri,
         )
 
     # Smooth 0.35s xfade transitions: 2.5 + 3.5 + 3.55 + 3.5 - 3*0.35 = 12.0s total
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
 
+    # Zoom Beat 2 photo layer gently (1.00 -> 1.05) around photo stage center (532, 715)
+    # so all faces and subjects stay inside the reel while UI overlays remain locked.
+    beat2_filter = (
+        "[1:v]scale=2160:3840,"
+        "zoompan=z='min(1.05,1+0.0005*on)':x='(iw*0.4926)*(1-1/zoom)':y='(ih*0.3724)*(1-1/zoom)':"
+        "d=105:s=1080x1920:fps=30,setsar=1,format=yuva420p"
+    )
+    if beat_2_ui and beat_2_ui.exists():
+        beat2_stage = f"{beat2_filter}[v1p];[v1p][5:v]overlay=0:0:shortest=1,setsar=1,fps=30,format=yuva420p[v1];"
+    else:
+        beat2_stage = f"{beat2_filter}[v1];"
+
     filter_complex = (
         "[0:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v0];"
-        "[1:v]scale=2160:3840,zoompan=z='min(1.10,1+0.001*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=105:s=1080x1920:fps=30,setsar=1,format=yuva420p[v1];"
-        "[2:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v2];"
+        + beat2_stage
+        + "[2:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v2];"
         "[3:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v3];"
         "[v0][v1]xfade=transition=smoothleft:duration=0.35:offset=2.15[x01];"
         "[x01][v2]xfade=transition=fade:duration=0.35:offset=5.30[x02];"
@@ -476,10 +643,14 @@ def build_12s_multibeat_reel(
     cmd = [
         ffmpeg_path, "-y",
         "-loop", "1", "-t", "2.50", "-i", str(beats[0]),
-        "-loop", "1", "-t", "3.50", "-i", str(beats[1]),
+        "-i", str(beats[1]),
         "-loop", "1", "-t", "3.55", "-i", str(beats[2]),
         "-loop", "1", "-t", "3.50", "-i", str(beats[3]),
         "-stream_loop", "-1", "-i", str(music_path),
+    ]
+    if beat_2_ui and beat_2_ui.exists():
+        cmd.extend(["-loop", "1", "-t", "3.50", "-i", str(beat_2_ui)])
+    cmd.extend([
         "-t", "12.0",
         "-filter_complex", filter_complex,
         "-af", "afade=t=in:st=0:d=0.35,afade=t=out:st=11.15:d=0.85,volume=0.85",
@@ -489,7 +660,7 @@ def build_12s_multibeat_reel(
         "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
         "-shortest", "-movflags", "+faststart",
         str(tmp_mp4),
-    ]
+    ])
 
     res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
     shutil.rmtree(beat_dir, ignore_errors=True)

@@ -39,7 +39,13 @@ from post_renderer import StudioRenderer, TEMPLATES
 from news_intelligence import evaluate_story
 from quality_control import run_post_qc
 from reel_director import build_12s_multibeat_reel
-from smart_scheduler import MAX_RETRIES, is_quiet_hours, select_next_eligible_item
+from smart_scheduler import (
+    DAILY_QUOTAS,
+    MAX_RETRIES,
+    get_scheduled_slot_id,
+    is_quiet_hours,
+    select_next_eligible_item,
+)
 from supabase_store import SupabaseStore
 
 logging.basicConfig(
@@ -56,10 +62,16 @@ def _now_local(cfg: Settings) -> datetime:
         return datetime.now(timezone(timedelta(hours=5, minutes=30)))
 
 
-def _scheduled_slot(now_local: datetime, scheduled: bool) -> tuple[str, datetime]:
-    """Align tiny pre-hour jitter (e.g. :55-:59) with the target IST hour without shifting delayed runs into next hour."""
-    effective = now_local + timedelta(minutes=5) if scheduled else now_local
-    return effective.strftime("%Y-%m-%d-%H"), effective
+def _scheduled_slot(now_local: datetime, scheduled: bool, cfg: Settings) -> tuple[str, datetime]:
+    """Map scheduled runs to spaced IST slots (e.g. every 2h 04..22) while absorbing small pre-slot jitter."""
+    if not scheduled:
+        return now_local.strftime("%Y-%m-%d-%H"), now_local
+    return get_scheduled_slot_id(
+        now_local,
+        start_hour=cfg.schedule_start_hour,
+        end_hour=cfg.schedule_end_hour,
+        interval_hours=cfg.schedule_interval_hours,
+    )
 
 
 def _select_auto_template(
@@ -291,10 +303,11 @@ def run_cycle(
     local_titles = _load_local_titles(titles_path)
     state = _load_automation_state(cfg, store)
     now_local = _now_local(cfg)
-    slot_id, effective_local = _scheduled_slot(now_local, scheduled)
+    slot_id, effective_local = _scheduled_slot(now_local, scheduled, cfg)
 
-    if scheduled and not force and state.get("last_scheduled_slot") == slot_id:
-        log.info("Skipping scheduled cycle: slot %s already completed.", slot_id)
+    if scheduled and not force and (is_quiet_hours(effective_local) or state.get("last_scheduled_slot") == slot_id):
+        skip_reason = "quiet_hours_12am_4am" if is_quiet_hours(effective_local) else "slot_already_completed"
+        log.info("Skipping scheduled cycle (%s) for slot %s.", skip_reason, slot_id)
         now_iso = datetime.now(timezone.utc).isoformat()
         return {
             "started_at": now_iso,
@@ -302,6 +315,7 @@ def run_cycle(
             "processed_count": 0,
             "error_count": 0,
             "skipped": True,
+            "reason": skip_reason,
             "slot": slot_id,
             "consecutive_error_runs": state.get("consecutive_error_runs", 0),
             "shayari_index": state.get("shayari_index", 0),
@@ -383,6 +397,8 @@ def run_cycle(
 
     if scheduled and (len(results) > 0 or queue_published_count > 0):
         state["last_scheduled_slot"] = slot_id
+    if publish and any(str(r.get("template_name") or "").startswith("carousel_") for r in results):
+        state["last_carousel_date"] = effective_local.strftime("%Y-%m-%d")
 
     state["last_run_at"] = datetime.now(timezone.utc).isoformat()
     state["last_run_status"] = "partial_error" if errors and results else ("failed" if errors else "success")
@@ -536,6 +552,21 @@ def _execute_cycle_languages(
     with StudioRenderer() as renderer:
         for lang in languages:
             log.info("=== Starting cycle for language=%s ===", lang)
+            remaining_slots: dict[str, int] | None = None
+            if scheduled and publish and not force and store.enabled and template_mode == "auto" and not carousel:
+                day_start_iso = now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+                d_counts = store.get_daily_publish_counts(lang, day_start_iso)
+                q_items = store.get_approved_queue(lang)
+                q_reels = sum(1 for q in q_items if q.get("format") == "reel")
+                q_posts = sum(1 for q in q_items if q.get("format") == "post")
+                remaining_slots = {
+                    "reel": max(0, DAILY_QUOTAS["reel"] - int(d_counts.get("reel", 0)) - q_reels),
+                    "post": max(0, DAILY_QUOTAS["post"] - int(d_counts.get("post", 0)) - q_posts),
+                }
+                if remaining_slots["reel"] == 0 and remaining_slots["post"] == 0:
+                    log.info("[%s] Daily reel/post quota & queue already full (%s); skipping extra generation.", lang, d_counts)
+                    continue
+
             try:
                 cached_json = cfg.extracted_dir / f"news_{lang}_latest.json"
                 if use_cached_json and cached_json.exists():
@@ -596,6 +627,8 @@ def _execute_cycle_languages(
 
             for slot_idx, target_region in enumerate(target_regions):
                 if ig_blocked:
+                    break
+                if remaining_slots is not None and remaining_slots["reel"] == 0 and remaining_slots["post"] == 0:
                     break
                 # Track formats chosen in this cycle so Posts & Reels get distinct stories
                 if slot_idx == 0:
@@ -714,6 +747,18 @@ def _execute_cycle_languages(
                         else:
                             if is_carousel:
                                 assigned_format = "carousel"
+                            elif remaining_slots is not None:
+                                if tpl_override == "morning_zennews" and remaining_slots["post"] > 0:
+                                    assigned_format = "post"
+                                elif remaining_slots["reel"] > 0 and (remaining_slots["post"] == 0 or "reel" not in cycle_formats or slot_idx % 2 == 0):
+                                    assigned_format = "reel"
+                                elif remaining_slots["post"] > 0:
+                                    assigned_format = "post"
+                                else:
+                                    assigned_format = "reel"
+                                # Keep template aligned if post quota is already full
+                                if assigned_format == "reel" and tpl_override == "morning_zennews":
+                                    tpl_override = "regular_news"
                             elif tpl_override == "morning_zennews":
                                 assigned_format = "post"
                             elif "reel" not in cycle_formats and (intel_meta.get("is_breaking") or slot_idx % 2 == 0):
@@ -1030,6 +1075,8 @@ def _execute_cycle_languages(
                             "published_at": datetime.now(timezone.utc).isoformat() if status == "published" else None,
                         }
                         cycle_formats.append(assigned_format)
+                        if remaining_slots is not None and assigned_format in remaining_slots:
+                            remaining_slots[assigned_format] = max(0, remaining_slots[assigned_format] - 1)
                         store.save_generated_post(record)
                         if not can_publish or status == "published":
                             local_processed.add(dedupe_key)
@@ -1160,7 +1207,13 @@ def publish_next_from_queue(
             if not ig_media_id:
                 raise RuntimeError("Instagram Graph API returned empty media ID")
 
-            store.mark_queue_published(queue_id, ig_media_id)
+            store.mark_queue_published(
+                queue_id,
+                ig_media_id,
+                story_id=str(item.get("story_id") or ""),
+                language=lang,
+                fmt=fmt,
+            )
             if cfg.cleanup_storage_after_publish and payload.get("temp_keys"):
                 store.delete_media(list(payload["temp_keys"]))
 
@@ -1185,7 +1238,7 @@ def main() -> int:
     parser.add_argument("--carousel", action="store_true", help="Generate multi-slide 9:16 carousel per story")
     parser.add_argument("--carousel-style", default="style1", choices=("style1", "style2", "magazine", "classic"), help="Carousel style (default style1 6-slide magazine)")
     parser.add_argument("--force", action="store_true", help="Re-render stories even if already processed")
-    parser.add_argument("--scheduled", action="store_true", help="Mark as hourly scheduled run and deduplicate per IST hour slot")
+    parser.add_argument("--scheduled", action="store_true", help="Mark as spaced Smart Scheduler run and deduplicate per IST slot")
     args = parser.parse_args()
 
     pw, ph = (int(x) for x in args.size.split("x"))

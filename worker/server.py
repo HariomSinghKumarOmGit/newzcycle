@@ -21,7 +21,8 @@ from music_and_reel import ensure_music_bank
 from news_extractor import scrape_news_profile
 from analytics_engine import sync_analytics_for_recent_posts
 from pipeline import _load_automation_state, publish_next_from_queue, run_cycle
-from twitter_video_reel import ingest_twitter_reels_to_queue
+from smart_scheduler import DAILY_QUOTAS, get_scheduled_slot_id, is_quiet_hours, is_scheduled_slot_hour
+from twitter_video_reel import generate_local_twitter_reel_previews, ingest_twitter_reels_to_queue
 from post_renderer import TEMPLATES
 from supabase_store import SupabaseStore
 
@@ -47,27 +48,32 @@ def _local_now(cfg: Settings) -> datetime:
         return datetime.now(timezone(timedelta(hours=5, minutes=30)))
 
 
-def _in_schedule_window(hour: int, start_hour: int, end_hour: int) -> bool:
-    if start_hour <= end_hour:
-        return start_hour <= hour <= end_hour
-    return hour >= start_hour or hour <= end_hour
-
-
 def _scheduler_loop() -> None:
-    """Run the news pipeline every hour from 4 AM to 12 AM / 00:00 (Asia/Kolkata)."""
-    log.info("Hourly scheduler thread started (4 AM - 12 AM / 00:00).")
+    """Run the spaced Smart Scheduler every 2h from 4 AM to 10 PM IST (quiet 12 AM - 4 AM)."""
+    log.info("Spaced Smart Scheduler thread started (every 2h 4 AM - 10 PM IST; quiet 12 AM - 4 AM).")
     warned_missing_supabase = False
     while not _scheduler_stop.is_set():
         wait_sec = 20.0
         try:
             cfg = get_settings()
             now_local = _local_now(cfg)
-            slot = now_local.strftime("%Y-%m-%d-%H")
-            in_window = _in_schedule_window(now_local.hour, cfg.schedule_start_hour, cfg.schedule_end_hour)
+            slot, _ = get_scheduled_slot_id(
+                now_local,
+                start_hour=cfg.schedule_start_hour,
+                end_hour=cfg.schedule_end_hour,
+                interval_hours=cfg.schedule_interval_hours,
+            )
+            in_window = not is_quiet_hours(now_local)
+            on_slot_hour = is_scheduled_slot_hour(
+                now_local.hour,
+                start_hour=cfg.schedule_start_hour,
+                end_hour=cfg.schedule_end_hour,
+                interval_hours=cfg.schedule_interval_hours,
+            )
 
             if not (cfg.supabase_url and cfg.supabase_service_role_key):
                 msg = (
-                    "Local hourly auto-publish paused: SUPABASE_SERVICE_ROLE_KEY not set in .env "
+                    "Local auto-publish paused: SUPABASE_SERVICE_ROLE_KEY not set in .env "
                     "(Cloud Autopilot handles unattended IG publishing, or add key to .env)."
                 )
                 _scheduler_status["last_error"] = msg
@@ -83,6 +89,7 @@ def _scheduler_loop() -> None:
 
             if (
                 in_window
+                and on_slot_hour
                 and now_local.minute <= 20
                 and _scheduler_status["last_slot"] != slot
                 and attempts < 3
@@ -93,7 +100,7 @@ def _scheduler_loop() -> None:
                         attempts_map[slot] = attempts + 1
                         _scheduler_status["last_run_at"] = now_local.isoformat()
                         _scheduler_status["last_error"] = ""
-                        log.info("Scheduler triggering hourly cycle for slot %s (attempt %d)", slot, attempts + 1)
+                        log.info("Scheduler triggering 2h cycle for slot %s (attempt %d)", slot, attempts + 1)
                         summary = run_cycle(
                             languages=("en", "hi"),
                             posts_per_language=cfg.posts_per_cycle,
@@ -125,6 +132,29 @@ def _scheduler_loop() -> None:
                             wait_sec = 60.0
                     finally:
                         _run_lock.release()
+
+            # Daily 6:00 PM IST Magazine Carousel (1/day, alternating style1/style2 by IST day)
+            if now_local.hour == 18 and now_local.minute <= 25 and _run_lock.acquire(blocking=False):
+                try:
+                    store = SupabaseStore(cfg)
+                    today_str = now_local.strftime("%Y-%m-%d")
+                    state = _load_automation_state(cfg, store)
+                    if state.get("last_carousel_date") != today_str:
+                        c_style = "style1" if (now_local.day % 2 == 1) else "style2"
+                        log.info("Scheduler triggering daily 6 PM IST carousel (%s_carousel)", c_style)
+                        run_cycle(
+                            languages=("en", "hi"),
+                            posts_per_language=1,
+                            publish=True,
+                            template_mode=f"{c_style}_carousel",
+                            carousel=True,
+                            carousel_style=c_style,
+                            scheduled=False,
+                        )
+                except Exception as exc:
+                    log.warning("Daily 6 PM carousel tick error: %s", exc)
+                finally:
+                    _run_lock.release()
 
             # Smart Publishing Scheduler: publish at most 1 eligible queued item per language
             if in_window and _run_lock.acquire(blocking=False):
@@ -174,7 +204,7 @@ async def lifespan(_app: FastAPI):
     if cfg.auto_scheduler_enabled:
         _scheduler_status["enabled"] = True
         _scheduler_stop.clear()
-        _scheduler_thread = threading.Thread(target=_scheduler_loop, name="ignews-hourly-scheduler", daemon=True)
+        _scheduler_thread = threading.Thread(target=_scheduler_loop, name="ignews-smart-scheduler", daemon=True)
         _scheduler_thread.start()
     yield
     _scheduler_stop.set()
@@ -229,7 +259,9 @@ def health() -> dict[str, Any]:
         "groq_configured": bool(cfg.groq_api_key),
         "busy": _run_lock.locked(),
         "scheduler_enabled": cfg.auto_scheduler_enabled,
-        "schedule_window": f"{cfg.schedule_start_hour:02d}:00-{cfg.schedule_end_hour:02d}:00 {cfg.schedule_timezone}",
+        "schedule_window": f"{cfg.schedule_start_hour:02d}:00-{cfg.schedule_end_hour:02d}:00 every {cfg.schedule_interval_hours}h {cfg.schedule_timezone}",
+        "quiet_hours": "00:00-04:00",
+        "daily_quotas": DAILY_QUOTAS,
         "morning_post_hour": cfg.morning_post_hour,
     }
 
@@ -246,6 +278,9 @@ def scheduler_status() -> dict[str, Any]:
         "scheduler": _scheduler_status,
         "schedule_start_hour": cfg.schedule_start_hour,
         "schedule_end_hour": cfg.schedule_end_hour,
+        "schedule_interval_hours": cfg.schedule_interval_hours,
+        "quiet_hours": "00:00-04:00",
+        "daily_quotas": DAILY_QUOTAS,
         "morning_post_hour": cfg.morning_post_hour,
         "posts_per_cycle": cfg.posts_per_cycle,
         "automation_state": state,
@@ -321,7 +356,7 @@ def local_outputs() -> dict[str, Any]:
         "ok": True,
         "brand_name": cfg.brand_name,
         "brand_handle": cfg.brand_handle,
-        "templates": ["auto", "style1_carousel", "style2_carousel", "magazine_carousel", "classic_carousel", *TEMPLATES],
+        "templates": ["auto", "twitter_reel", "style1_carousel", "style2_carousel", "magazine_carousel", "classic_carousel", *TEMPLATES],
         "items": items,
     }
 
@@ -346,6 +381,12 @@ def local_generate(req: LocalGenerateRequest) -> dict[str, Any]:
 
     langs = tuple(l for l in req.languages if l in ("en", "hi")) or ("en", "hi")
     with _run_lock:
+        if req.template == "twitter_reel":
+            summary = generate_local_twitter_reel_previews(
+                languages=langs,
+                count_per_lang=max(1, min(3, req.count)),
+            )
+            return {"ok": True, **summary}
         summary = run_cycle(
             languages=langs,
             posts_per_language=max(1, min(4, req.count)),
