@@ -78,6 +78,12 @@ class SupabaseStore:
             "psychology_tags": story.get("psychology_tags", []),
             "age_label": story.get("age_label", "Recent"),
             "scraped_at": story.get("scraped_at") or datetime.now(timezone.utc).isoformat(),
+            "normalized_title": story.get("normalized_title", ""),
+            "normalized_url": story.get("normalized_url", ""),
+            "entities": story.get("entities", []),
+            "category": story.get("category", "national_news"),
+            "relevance_score": int(story.get("relevance_score", 0)),
+            "verification_status": story.get("verification_status", "unverified"),
         }
         try:
             resp = requests.post(
@@ -488,3 +494,267 @@ class SupabaseStore:
         except Exception as exc:
             log.warning("Supabase notifications insert failed: %s", exc)
             return 0
+
+    # --- ZENNEWS 2.0 Phase 1: 48h Dedup & Smart Publishing Queue ---
+
+    def get_recent_stories_48h(self, language: str) -> list[dict[str, Any]]:
+        if not self.enabled:
+            return []
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/stories",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "scraped_at": f"gte.{cutoff}",
+                    "select": "story_id,title,url,normalized_title,normalized_url,entities,scraped_at",
+                    "order": "scraped_at.desc",
+                    "limit": "200",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        except Exception as exc:
+            log.warning("get_recent_stories_48h failed: %s", exc)
+        return []
+
+    def enqueue_post(self, item: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            resp = requests.post(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers({"Prefer": "resolution=ignore-duplicates,return=minimal"}),
+                params={"on_conflict": "story_id,language,format"},
+                json=item,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("enqueue_post HTTP %d: %s", resp.status_code, resp.text[:300])
+        except Exception as exc:
+            log.warning("enqueue_post error: %s", exc)
+
+    def get_approved_queue(self, language: str) -> list[dict[str, Any]]:
+        if not self.enabled:
+            return []
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "status": "eq.approved",
+                    "order": "is_breaking.desc,priority.desc,score.desc,created_at.asc",
+                    "limit": "50",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        except Exception as exc:
+            log.warning("get_approved_queue failed: %s", exc)
+        return []
+
+    def get_daily_publish_counts(self, language: str, day_start_utc_iso: str) -> dict[str, int]:
+        counts: dict[str, int] = {"reel": 0, "post": 0, "twitter_reel": 0, "carousel": 0}
+        if not self.enabled:
+            return counts
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "status": "eq.published",
+                    "published_at": f"gte.{day_start_utc_iso}",
+                    "select": "format",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                for row in resp.json():
+                    fmt = str(row.get("format") or "")
+                    if fmt in counts:
+                        counts[fmt] += 1
+        except Exception as exc:
+            log.warning("get_daily_publish_counts failed: %s", exc)
+        return counts
+
+    def get_last_published_at(self, language: str) -> datetime | None:
+        if not self.enabled:
+            return None
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "status": "eq.published",
+                    "select": "published_at",
+                    "order": "published_at.desc",
+                    "limit": "1",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                rows = resp.json()
+                if rows and rows[0].get("published_at"):
+                    return datetime.fromisoformat(str(rows[0]["published_at"]).replace("Z", "+00:00"))
+        except Exception as exc:
+            log.warning("get_last_published_at failed: %s", exc)
+        return None
+
+    def reserve_queue_item(self, queue_id: str) -> bool:
+        if not self.enabled:
+            return False
+        try:
+            resp = requests.patch(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers({"Prefer": "return=representation"}),
+                params={"id": f"eq.{queue_id}", "status": "eq.approved"},
+                json={"status": "reserved", "reserved_at": datetime.now(timezone.utc).isoformat()},
+                timeout=10,
+            )
+            return resp.status_code == 200 and bool(resp.json())
+        except Exception as exc:
+            log.warning("reserve_queue_item failed: %s", exc)
+            return False
+
+    def mark_queue_published(self, queue_id: str, instagram_media_id: str) -> None:
+        if not self.enabled:
+            return
+        try:
+            requests.patch(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers({"Prefer": "return=minimal"}),
+                params={"id": f"eq.{queue_id}"},
+                json={
+                    "status": "published",
+                    "published_at": datetime.now(timezone.utc).isoformat(),
+                    "instagram_media_id": instagram_media_id,
+                },
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("mark_queue_published failed: %s", exc)
+
+    def mark_queue_failed(self, queue_id: str, error_msg: str, retry_count: int, max_retries: int = 3) -> None:
+        if not self.enabled:
+            return
+        next_retries = retry_count + 1
+        next_status = "failed" if next_retries >= max_retries else "approved"
+        try:
+            requests.patch(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers({"Prefer": "return=minimal"}),
+                params={"id": f"eq.{queue_id}"},
+                json={
+                    "status": next_status,
+                    "retry_count": next_retries,
+                    "last_error": error_msg[:500],
+                },
+                timeout=10,
+            )
+        except Exception as exc:
+            log.warning("mark_queue_failed failed: %s", exc)
+
+    # --- ZENNEWS 2.0 Module 6: Analytics & Feedback ---
+
+    def get_recent_published_queue(self, language: str, since_iso: str) -> list[dict[str, Any]]:
+        if not self.enabled:
+            return []
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/publishing_queue",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "status": "eq.published",
+                    "published_at": f"gte.{since_iso}",
+                    "select": "story_id,category,format,instagram_media_id,published_at",
+                    "limit": "50",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        except Exception as exc:
+            log.warning("get_recent_published_queue failed: %s", exc)
+        return []
+
+    def upsert_post_analytics(self, row: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            resp = requests.post(
+                f"{self.url}/rest/v1/post_analytics",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "instagram_media_id"},
+                json=row,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("upsert_post_analytics HTTP %d: %s", resp.status_code, resp.text[:300])
+        except Exception as exc:
+            log.warning("upsert_post_analytics error: %s", exc)
+
+    def get_recent_post_analytics(self, language: str, since_iso: str) -> list[dict[str, Any]]:
+        if not self.enabled:
+            return []
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/post_analytics",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "recorded_at": f"gte.{since_iso}",
+                    "select": "category,format,reach,plays,shares,saves,likes,comments,share_rate",
+                    "limit": "200",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        except Exception as exc:
+            log.warning("get_recent_post_analytics failed: %s", exc)
+        return []
+
+    def get_previous_followers_count(self, language: str, before_date_str: str) -> int:
+        if not self.enabled:
+            return 0
+        try:
+            resp = requests.get(
+                f"{self.url}/rest/v1/account_analytics",
+                headers=self._headers(),
+                params={
+                    "language": f"eq.{language}",
+                    "metric_date": f"lt.{before_date_str}",
+                    "select": "followers_count",
+                    "order": "metric_date.desc",
+                    "limit": "1",
+                },
+                timeout=10,
+            )
+            if resp.status_code == 200 and resp.json():
+                return int(resp.json()[0].get("followers_count") or 0)
+        except Exception as exc:
+            log.warning("get_previous_followers_count failed: %s", exc)
+        return 0
+
+    def upsert_account_analytics(self, row: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        try:
+            resp = requests.post(
+                f"{self.url}/rest/v1/account_analytics",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=minimal"}),
+                params={"on_conflict": "language,metric_date"},
+                json=row,
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                log.error("upsert_account_analytics HTTP %d: %s", resp.status_code, resp.text[:300])
+        except Exception as exc:
+            log.warning("upsert_account_analytics error: %s", exc)

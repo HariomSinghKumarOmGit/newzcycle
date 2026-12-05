@@ -19,7 +19,9 @@ from pydantic import BaseModel
 from config import Settings, get_settings
 from music_and_reel import ensure_music_bank
 from news_extractor import scrape_news_profile
-from pipeline import _load_automation_state, run_cycle
+from analytics_engine import sync_analytics_for_recent_posts
+from pipeline import _load_automation_state, publish_next_from_queue, run_cycle
+from twitter_video_reel import ingest_twitter_reels_to_queue
 from post_renderer import TEMPLATES
 from supabase_store import SupabaseStore
 
@@ -34,6 +36,7 @@ _scheduler_status: dict[str, Any] = {
     "last_run_at": "",
     "last_error": "",
     "slot_attempts": {},
+    "last_analytics_sync_at": "",
 }
 
 
@@ -100,6 +103,12 @@ def _scheduler_loop() -> None:
                         )
                         if summary.get("skipped") or summary.get("processed_count", 0) > 0:
                             _scheduler_status["last_slot"] = slot
+                            try:
+                                tw_counts = ingest_twitter_reels_to_queue(SupabaseStore(cfg), languages=("en", "hi"), daily_target=2, cfg=cfg)
+                                if any(tw_counts.values()):
+                                    log.info("Enqueued Twitter/X branded reels: %s", tw_counts)
+                            except Exception as tw_exc:
+                                log.warning("Twitter/X reel ingestion skipped: %s", tw_exc)
                         else:
                             err_preview = "; ".join(summary.get("errors") or [])[:250] or "No stories processed"
                             _scheduler_status["last_error"] = err_preview
@@ -116,6 +125,36 @@ def _scheduler_loop() -> None:
                             wait_sec = 60.0
                     finally:
                         _run_lock.release()
+
+            # Smart Publishing Scheduler: publish at most 1 eligible queued item per language
+            if in_window and _run_lock.acquire(blocking=False):
+                try:
+                    pub_res = publish_next_from_queue(("en", "hi"), now_local=now_local)
+                    if pub_res.get("published", 0) > 0:
+                        log.info("Smart queue published %d item(s): %s", pub_res["published"], pub_res.get("items"))
+                except Exception as exc:
+                    log.warning("Smart queue publish tick error: %s", exc)
+                finally:
+                    _run_lock.release()
+
+            # Periodic Analytics Sync (every 6 hours)
+            last_sync_raw = _scheduler_status.get("last_analytics_sync_at") or ""
+            should_sync = not last_sync_raw
+            if last_sync_raw:
+                try:
+                    should_sync = (now_local - datetime.fromisoformat(last_sync_raw)) >= timedelta(hours=6)
+                except Exception:
+                    should_sync = True
+            if should_sync and _run_lock.acquire(blocking=False):
+                try:
+                    sync_res = sync_analytics_for_recent_posts(SupabaseStore(cfg), cfg=cfg, languages=("en", "hi"))
+                    _scheduler_status["last_analytics_sync_at"] = now_local.isoformat()
+                    if sync_res.get("synced", 0) > 0:
+                        log.info("Analytics sync updated %d post(s).", sync_res["synced"])
+                except Exception as exc:
+                    log.warning("Analytics sync tick error: %s", exc)
+                finally:
+                    _run_lock.release()
         except Exception as exc:
             _scheduler_status["last_error"] = str(exc)
             log.warning("Scheduler loop tick error: %s", exc)

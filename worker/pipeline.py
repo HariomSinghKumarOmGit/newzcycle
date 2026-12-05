@@ -36,6 +36,10 @@ from news_extractor import (
     scrape_news_profile,
 )
 from post_renderer import StudioRenderer, TEMPLATES
+from news_intelligence import evaluate_story
+from quality_control import run_post_qc
+from reel_director import build_12s_multibeat_reel
+from smart_scheduler import MAX_RETRIES, is_quiet_hours, select_next_eligible_item
 from supabase_store import SupabaseStore
 
 logging.basicConfig(
@@ -543,6 +547,7 @@ def _execute_cycle_languages(
                 if publish and ig_creds.get("access_token")
                 else ""
             )
+            recent_stories_48h = store.get_recent_stories_48h(lang) if store.enabled else []
 
             seen_titles: list[str] = list(local_titles.get(lang, []))
             seen_urls: set[str] = set()
@@ -592,14 +597,56 @@ def _execute_cycle_languages(
                             log.info("[%s] Skipping duplicate news headline: %s", lang, story_title[:80])
                             skipped += 1
                             continue
+                    intel = evaluate_story(st, recent_stories_48h, language=lang)
+                    st["normalized_title"] = intel.normalized_title
+                    st["normalized_url"] = intel.normalized_url
+                    st["entities"] = intel.entities
+                    st["category"] = intel.category
+                    st["relevance_score"] = intel.score
+                    st["verification_status"] = intel.verification_status
+                    st["_intel"] = {
+                        "score": intel.score,
+                        "category": intel.category,
+                        "is_breaking": intel.is_breaking,
+                        "decision": intel.decision,
+                    }
+                    if not force:
+                        if intel.is_duplicate:
+                            log.info("[%s] Skipping 48h duplicate (%s): %s", lang, intel.duplicate_reason, story_title[:80])
+                            skipped += 1
+                            continue
+                        if intel.decision == "reject":
+                            log.info(
+                                "[%s] Skipping story (score=%d, verification=%s): %s",
+                                lang,
+                                intel.score,
+                                intel.verification_status,
+                                story_title[:80],
+                            )
+                            skipped += 1
+                            continue
                     if st.get("region") == target_region:
                         preferred_pool.append((idx, st))
                     else:
                         fallback_pool.append((idx, st))
 
-                # Fresh stories (<= 48h) before older stories inside each bucket
-                preferred_pool.sort(key=lambda pair: (float(pair[1].get("hours_old", 6.0)) > 48.0, pair[0]))
-                fallback_pool.sort(key=lambda pair: (float(pair[1].get("hours_old", 6.0)) > 48.0, pair[0]))
+                # Fresh stories (<= 48h) and highest intelligence scores first inside each bucket
+                preferred_pool.sort(
+                    key=lambda pair: (
+                        float(pair[1].get("hours_old", 6.0)) > 48.0,
+                        not bool((pair[1].get("_intel") or {}).get("is_breaking")),
+                        -int((pair[1].get("_intel") or {}).get("score", 0)),
+                        pair[0],
+                    )
+                )
+                fallback_pool.sort(
+                    key=lambda pair: (
+                        float(pair[1].get("hours_old", 6.0)) > 48.0,
+                        not bool((pair[1].get("_intel") or {}).get("is_breaking")),
+                        -int((pair[1].get("_intel") or {}).get("score", 0)),
+                        pair[0],
+                    )
+                )
                 ordered_candidates = [*preferred_pool, *fallback_pool]
                 if not ordered_candidates:
                     log.warning("[%s] No non-duplicate stories left for slot %d (%s)", lang, slot_idx + 1, target_region)
@@ -734,15 +781,41 @@ def _execute_cycle_languages(
                         )
 
                         reel_mp4_path = cfg.output_dir / lang / f"{lang}_{sid}_{render_out['template']}_reel.mp4"
-                        reel_info = build_reel_mp4(
-                            frame_png=render_out["reel_frame_png"],
-                            music_dir=cfg.music_dir,
-                            out_mp4=reel_mp4_path,
-                            pillar=brief["pillar"],
-                            cycle_index=music_idx,
-                            duration_seconds=cfg.reel_duration_seconds,
-                        )
+                        intel_meta = story.get("_intel") or {}
+                        if not is_carousel and tpl_override != "morning_zennews":
+                            reel_info = build_12s_multibeat_reel(
+                                out_mp4=reel_mp4_path,
+                                brief=brief,
+                                photo_path=render_out.get("reel_frame_png"),
+                                music_dir=cfg.music_dir,
+                                category=str(intel_meta.get("category") or story.get("category") or "national_news"),
+                                is_breaking=bool(intel_meta.get("is_breaking", False)),
+                                language=lang,
+                                brand_name=cfg.brand_name,
+                                cycle_index=music_idx,
+                            )
+                        else:
+                            reel_info = build_reel_mp4(
+                                frame_png=render_out["reel_frame_png"],
+                                music_dir=cfg.music_dir,
+                                out_mp4=reel_mp4_path,
+                                pillar=brief["pillar"],
+                                cycle_index=music_idx,
+                                duration_seconds=cfg.reel_duration_seconds,
+                            )
                         state["music_index"] = music_idx + 1
+
+                        qc = run_post_qc(
+                            story=story,
+                            brief=brief,
+                            post_png=render_out.get("post_png"),
+                            reel_mp4=reel_info.get("reel_mp4"),
+                            expected_size=post_size,
+                        )
+                        if not qc.passed:
+                            log.warning("[%s] QC failed (%s) for %s: %s", lang, qc.action, sid, qc.failures)
+                            errors.append(f"[{lang}] QC failed ({qc.action}) for {sid}: {', '.join(qc.failures)}")
+                            continue
 
                         post_public_url = ""
                         reel_public_url = ""
@@ -773,7 +846,48 @@ def _execute_cycle_languages(
                             and ig_creds.get("auto_publish", True)
                         )
 
-                        if can_publish:
+                        if can_publish and scheduled and store.enabled:
+                            intel_meta = story.get("_intel") or {}
+                            base_payload = {
+                                "caption": brief["caption"],
+                                "audio_name": f"{cfg.brand_name} • {reel_info['music_track']}",
+                                "temp_keys": temp_keys,
+                            }
+                            if cfg.publish_mode in ("post", "reel_and_post") and (
+                                (is_carousel and len(carousel_public_urls) >= 2) or post_public_url
+                            ):
+                                store.enqueue_post({
+                                    "story_id": sid,
+                                    "language": lang,
+                                    "category": intel_meta.get("category", "national_news"),
+                                    "score": int(intel_meta.get("score", 70)),
+                                    "format": "carousel" if (is_carousel and len(carousel_public_urls) >= 2) else "post",
+                                    "status": "approved",
+                                    "is_breaking": bool(intel_meta.get("is_breaking", False)),
+                                    "priority": 10 if intel_meta.get("is_breaking") else 0,
+                                    "payload": {
+                                        **base_payload,
+                                        "post_public_url": post_public_url,
+                                        "carousel_public_urls": carousel_public_urls,
+                                    },
+                                })
+                            if cfg.publish_mode in ("reel", "reel_and_post") and reel_public_url:
+                                store.enqueue_post({
+                                    "story_id": sid,
+                                    "language": lang,
+                                    "category": intel_meta.get("category", "national_news"),
+                                    "score": int(intel_meta.get("score", 70)),
+                                    "format": "reel",
+                                    "status": "approved",
+                                    "is_breaking": bool(intel_meta.get("is_breaking", False)),
+                                    "priority": 10 if intel_meta.get("is_breaking") else 0,
+                                    "payload": {
+                                        **base_payload,
+                                        "reel_public_url": reel_public_url,
+                                    },
+                                })
+                            status = "generated"
+                        elif can_publish:
                             if not store.enabled:
                                 raise RuntimeError(
                                     "Cannot publish to Instagram: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY "
@@ -883,6 +997,98 @@ def _execute_cycle_languages(
                     log.warning("[%s] Could not fill slot %d (%s)", lang, slot_idx + 1, target_region)
 
             log.info("[%s] Cycle loop done: scraped=%d skipped=%d picked=%d", lang, len(stories), skipped, picked)
+
+
+def publish_next_from_queue(
+    languages: tuple[str, ...] = ("en", "hi"),
+    now_local: datetime | None = None,
+) -> dict[str, Any]:
+    """Publish at most one eligible queued item per language using Smart Scheduler rules."""
+    cfg = get_settings()
+    store = SupabaseStore(cfg)
+    if not store.enabled:
+        return {"published": 0, "reason": "supabase_disabled"}
+
+    now = now_local or _now_local(cfg)
+    if is_quiet_hours(now):
+        return {"published": 0, "reason": "quiet_hours_12am_4am"}
+
+    day_start_local = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start_utc_iso = day_start_local.astimezone(timezone.utc).isoformat()
+
+    published_items: list[dict[str, Any]] = []
+    skipped_reasons: dict[str, str] = {}
+
+    for lang in languages:
+        queue_items = store.get_approved_queue(lang)
+        daily_counts = store.get_daily_publish_counts(lang, day_start_utc_iso)
+        last_pub = store.get_last_published_at(lang)
+        decision = select_next_eligible_item(queue_items, daily_counts, last_pub, now)
+        if not decision.eligible or not decision.item:
+            skipped_reasons[lang] = decision.reason
+            continue
+
+        item = decision.item
+        queue_id = str(item["id"])
+        if not store.reserve_queue_item(queue_id):
+            skipped_reasons[lang] = "reservation_conflict"
+            continue
+
+        ig_creds = resolve_ig_credentials(lang, cfg, store)
+        ig_token = maybe_refresh_long_lived_token(ig_creds, cfg, store) if ig_creds.get("access_token") else ""
+        if not (ig_creds.get("ig_user_id") and ig_token and ig_creds.get("auto_publish", True)):
+            store.mark_queue_failed(queue_id, "IG credentials missing or auto_publish disabled", int(item.get("retry_count") or 0), MAX_RETRIES)
+            skipped_reasons[lang] = "ig_creds_unavailable"
+            continue
+
+        payload = item.get("payload") or {}
+        fmt = str(item.get("format") or "post")
+        caption = str(payload.get("caption") or "")
+        retries = int(item.get("retry_count") or 0)
+
+        try:
+            ig_media_id = ""
+            if fmt in ("reel", "twitter_reel") and payload.get("reel_public_url"):
+                ig_media_id = publish_reel(
+                    ig_creds["ig_user_id"],
+                    ig_token,
+                    str(payload["reel_public_url"]),
+                    caption,
+                    audio_name=str(payload.get("audio_name") or f"{cfg.brand_name} • Original Audio"),
+                    share_to_feed=True,
+                )
+            elif fmt == "carousel" and len(payload.get("carousel_public_urls") or []) >= 2:
+                ig_media_id = publish_carousel_post(
+                    ig_creds["ig_user_id"],
+                    ig_token,
+                    list(payload["carousel_public_urls"]),
+                    caption,
+                )
+            elif payload.get("post_public_url"):
+                ig_media_id = publish_image_post(
+                    ig_creds["ig_user_id"],
+                    ig_token,
+                    str(payload["post_public_url"]),
+                    caption,
+                )
+            else:
+                raise RuntimeError(f"Missing media URL in queue payload for format={fmt}")
+
+            if not ig_media_id:
+                raise RuntimeError("Instagram Graph API returned empty media ID")
+
+            store.mark_queue_published(queue_id, ig_media_id)
+            if cfg.cleanup_storage_after_publish and payload.get("temp_keys"):
+                store.delete_media(list(payload["temp_keys"]))
+
+            published_items.append({"language": lang, "story_id": item.get("story_id"), "format": fmt, "ig_media_id": ig_media_id})
+            log.info("[%s] Smart scheduler published %s (%s) -> ig_media_id=%s", lang, item.get("story_id"), fmt, ig_media_id)
+        except Exception as exc:
+            store.mark_queue_failed(queue_id, str(exc), retries, MAX_RETRIES)
+            skipped_reasons[lang] = f"publish_error: {exc}"
+            log.error("[%s] Smart scheduler failed %s (%s): %s", lang, item.get("story_id"), fmt, exc)
+
+    return {"published": len(published_items), "items": published_items, "skipped": skipped_reasons}
 
 
 def main() -> int:
