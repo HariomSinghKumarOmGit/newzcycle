@@ -939,10 +939,10 @@ export default function DashboardPage() {
             <div>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#94a3b8" }}>TODAY&apos;S QUOTA &amp; QUEUE</div>
               <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 4, color: "#e2e8f0", lineHeight: 1.5 }}>
-                EN: {smartSchedule.today.en.reel}/4 R • {smartSchedule.today.en.post}/2 P • {smartSchedule.today.en.carousel}/1 C • {smartSchedule.today.en.twitter_reel}/2 X ({smartSchedule.today.en.queued} queued)
+                EN: {smartSchedule.today.en.reel}/{smartSchedule.quotas.reel} R • {smartSchedule.today.en.post}/{smartSchedule.quotas.post} P • {smartSchedule.today.en.carousel}/{smartSchedule.quotas.carousel} C • {smartSchedule.today.en.twitter_reel}/{smartSchedule.quotas.twitter_reel} X ({smartSchedule.today.en.queued} queued)
               </div>
               <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2, color: "#cbd5e1", lineHeight: 1.5 }}>
-                HI: {smartSchedule.today.hi.reel}/4 R • {smartSchedule.today.hi.post}/2 P • {smartSchedule.today.hi.carousel}/1 C • {smartSchedule.today.hi.twitter_reel}/2 X ({smartSchedule.today.hi.queued} queued)
+                HI: {smartSchedule.today.hi.reel}/{smartSchedule.quotas.reel} R • {smartSchedule.today.hi.post}/{smartSchedule.quotas.post} P • {smartSchedule.today.hi.carousel}/{smartSchedule.quotas.carousel} C • {smartSchedule.today.hi.twitter_reel}/{smartSchedule.quotas.twitter_reel} X ({smartSchedule.today.hi.queued} queued)
               </div>
             </div>
           )}

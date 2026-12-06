@@ -373,7 +373,12 @@ def run_cycle(
         try:
             from twitter_video_reel import ingest_twitter_reels_to_queue
 
-            tw_counts = ingest_twitter_reels_to_queue(store, languages=languages, daily_target=2, cfg=cfg)
+            tw_counts = ingest_twitter_reels_to_queue(
+                store,
+                languages=languages,
+                daily_target=DAILY_QUOTAS["twitter_reel"],
+                cfg=cfg,
+            )
             if any(tw_counts.values()):
                 log.info("Enqueued Twitter/X branded reels: %s", tw_counts)
         except Exception as tw_exc:

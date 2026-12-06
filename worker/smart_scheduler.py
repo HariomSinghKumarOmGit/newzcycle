@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 4 Reels + 2 Posts + 1 Carousel + 2 Twitter Reels per day
+# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 4 Reels + 2 Posts + 1 Carousel + 4 Twitter Reels per day
 DAILY_QUOTAS: dict[str, int] = {
     "reel": 4,
     "post": 2,
     "carousel": 1,
-    "twitter_reel": 2,
+    "twitter_reel": 4,
 }
 
 POST_FORMATS = {"post", "carousel"}

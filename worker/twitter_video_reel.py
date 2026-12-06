@@ -23,10 +23,16 @@ from post_renderer import GOOGLE_FONTS_LINK, StudioRenderer
 
 log = logging.getLogger("ignews.twitter_reel")
 
-# Curated high-signal X/Twitter handles per language
+# Curated high-signal X/Twitter handles per language (political, breaking, and viral video accounts)
 TWITTER_HANDLES: dict[str, list[str]] = {
-    "en": ["ANI", "PTI_News", "PIB_India", "ISRO", "Reuters", "DDNewslive", "CNBCTV18Live"],
-    "hi": ["AHindinews", "PIB_Hindi", "DDNewsHindi", "aajtak", "ABPNews", "News18India"],
+    "en": [
+        "ANI", "PTI_News", "TimesNow", "IndiaToday", "ndtv",
+        "CNNnews18", "WIONews", "Reuters", "BBCWorld",
+    ],
+    "hi": [
+        "aajtak", "ABPNews", "News18India", "ZeeNews", "TV9Bharatvarsh",
+        "Republic_Bharat", "News24tvchannel", "AHindinews", "Live_Hindustan",
+    ],
 }
 
 NITTER_MIRRORS: tuple[str, ...] = (
@@ -935,27 +941,66 @@ def _decode_google_news_url(source_url: str) -> str:
         return ""
 
 
+_POLITICAL_KEYWORDS = (
+    "pm ", "modi", "rahul", "trump", "biden", "putin", "bjp", "congress",
+    "parliament", "lok sabha", "rajya sabha", "minister", "mp ", "mla ",
+    "election", "rally", "senate", "white house", "government", "cm ",
+    "opposition", "supreme court", "chief minister", "prime minister",
+    "मोदी", "राहुल", "संसद", "लोकसभा", "राज्यसभा", "सरकार", "मंत्री",
+    "चुनाव", "भाजपा", "कांग्रेस", "सियासी", "विपक्ष", "मुख्यमंत्री", "प्रधानमंत्री",
+)
+
+_SHOCK_OUTRAGE_KEYWORDS = (
+    "shocking", "outrage", "outrageous", "furious", "slammed", "slams",
+    "erupts", "chaos", "caught on camera", "viral", "clash", "heated",
+    "scandal", "exposed", "arrested", "attack", "protest", "brawl",
+    "unbelievable", "heated debate", "walks out", "scam", "controversy",
+    "चौंकाने", "हंगामा", "बवाल", "भड़के", "वायरल", "मारपीट", "सनसनी",
+    "गिरफ्तार", "विवाद", "प्रदर्शन", "घोटाला", "बेनकाब", "तमाचा", "आक्रोश",
+)
+
+
+def _score_twitter_candidate(title: str, handle: str, language: str) -> int:
+    """Score X video candidates higher for famous political news and shocking/outrageous clips."""
+    text = f" {(title or '').lower()} "
+    score = 76
+    pol_hits = sum(1 for kw in _POLITICAL_KEYWORDS if kw in text)
+    shock_hits = sum(1 for kw in _SHOCK_OUTRAGE_KEYWORDS if kw in text)
+    score += min(12, pol_hits * 4)
+    score += min(12, shock_hits * 4)
+    if pol_hits > 0 and shock_hits > 0:
+        score += 4
+    known_handles = {h.lower() for h in TWITTER_HANDLES.get(language, [])}
+    if (handle or "").lower() in known_handles:
+        score += 3
+    return min(98, score)
+
+
 def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[dict[str, Any]]:
-    """Fetch recent video tweet candidates via Google News RSS (site:x.com) + Nitter fallback."""
+    """Fetch high-engagement political, shocking & viral video tweet candidates via Google News RSS + Nitter."""
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    pool_limit = max(limit * 3, 24)
 
     queries = (
         [
-            "site:x.com+%23ViralVideo+OR+%23TrendingNow+OR+%23Viral",
-            "site:x.com+%22viral+video%22+OR+%22went+viral%22+OR+%22caught+on+camera%22",
-            "site:x.com+viral+clip+OR+trending+OR+shocking+video",
+            "site:x.com+(parliament+OR+Modi+OR+Trump+OR+minister+OR+election)+(video+OR+viral+OR+clash+OR+slams)",
+            "site:x.com+(shocking+OR+outrage+OR+outrageous+OR+chaos+OR+exposed)+(video+OR+caught+on+camera)",
+            "site:x.com+%22viral+video%22+OR+%22caught+on+camera%22+OR+%22heated+debate%22",
+            "site:x.com+%23ViralVideo+OR+%23TrendingNow+OR+%23Viral+politics+OR+news",
         ]
         if language == "en"
         else [
+            "site:x.com+(%E0%A4%AE%E0%A5%8B%E0%A4%A6%E0%A5%80+OR+%E0%A4%B0%E0%A4%BE%E0%A4%B9%E0%A5%81%E0%A4%B2+OR+%E0%A4%B8%E0%A4%82%E0%A4%B8%E0%A4%A6+OR+%E0%A4%B8%E0%A4%B0%E0%A4%95%E0%A4%BE%E0%A4%B0)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2)",
+            "site:x.com+(%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2+OR+%E0%A4%9A%E0%A5%8C%E0%A4%82%E0%A4%95%E0%A4%BE%E0%A4%A8%E0%A5%87+OR+%E0%A4%AD%E0%A4%A1%E0%A4%BC%E0%A4%95%E0%A5%87)+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
             "site:x.com+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
             "site:x.com+%23ViralVideo+OR+%23Trending+india+hindi",
-            "site:x.com+viral+video+india+hindi",
         ]
     )
     hl = "hi-IN" if language == "hi" else "en-IN"
+    per_query_cap = max(8, pool_limit // max(1, len(queries)))
     for q in queries:
-        if len(candidates) >= limit:
+        if len(candidates) >= pool_limit:
             break
         try:
             rss_url = f"https://news.google.com/rss/search?q={q}&hl={hl}&gl=IN&ceid=IN:{'hi' if language == 'hi' else 'en'}"
@@ -963,8 +1008,9 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
             if resp.status_code != 200:
                 continue
             root = ET.fromstring(resp.text)
+            added_this_query = 0
             for item in root.findall(".//item")[: limit * 2]:
-                if len(candidates) >= limit:
+                if len(candidates) >= pool_limit or added_this_query >= per_query_cap:
                     break
                 glink = (item.findtext("link") or "").strip()
                 title = (item.findtext("title") or "").strip()
@@ -985,17 +1031,20 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                     "handle": handle,
                     "primary_source": f"X/@{handle}",
                     "sources": [f"X/@{handle}"],
+                    "viral_score": _score_twitter_candidate(clean_title, handle, language),
                     "scraped_at": datetime.now(timezone.utc).isoformat(),
                 })
+                added_this_query += 1
         except Exception:
             continue
 
     if candidates:
-        return candidates
+        candidates.sort(key=lambda c: int(c.get("viral_score") or 0), reverse=True)
+        return candidates[:limit]
 
     handles = TWITTER_HANDLES.get(language, TWITTER_HANDLES["en"])
     for handle in handles:
-        if len(candidates) >= limit:
+        if len(candidates) >= pool_limit:
             break
         for mirror in NITTER_MIRRORS:
             rss_url = f"{mirror}/{handle}/rss"
@@ -1004,7 +1053,7 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                 if resp.status_code != 200 or "<item>" not in resp.text:
                     continue
                 root = ET.fromstring(resp.text)
-                for item in root.findall(".//item")[:6]:
+                for item in root.findall(".//item")[:8]:
                     title = (item.findtext("title") or "").strip()
                     desc = (item.findtext("description") or "").strip()
                     link = (item.findtext("link") or "").strip()
@@ -1026,14 +1075,16 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                         "handle": handle,
                         "primary_source": f"X/@{handle}",
                         "sources": [f"X/@{handle}"],
+                        "viral_score": _score_twitter_candidate(clean_title, handle, language),
                         "scraped_at": datetime.now(timezone.utc).isoformat(),
                     })
-                    if len(candidates) >= limit:
+                    if len(candidates) >= pool_limit:
                         break
                 break
             except Exception:
                 continue
-    return candidates
+    candidates.sort(key=lambda c: int(c.get("viral_score") or 0), reverse=True)
+    return candidates[:limit]
 
 
 def download_twitter_video(tweet_url: str, out_mp4: Path) -> Path:
@@ -1258,10 +1309,10 @@ def generate_local_twitter_reel_previews(
 def ingest_twitter_reels_to_queue(
     store: Any,
     languages: tuple[str, ...] = ("en", "hi"),
-    daily_target: int = 2,
+    daily_target: int = 4,
     cfg: Settings | None = None,
 ) -> dict[str, int]:
-    """Ensure up to `daily_target` (2/day) branded Twitter/X reels are queued per language."""
+    """Ensure up to `daily_target` (4/day) branded Twitter/X reels are queued per language."""
     settings = cfg or get_settings()
     if not store.enabled:
         return {}
@@ -1281,7 +1332,7 @@ def ingest_twitter_reels_to_queue(
             continue
 
         recent_48h = store.get_recent_stories_48h(lang)
-        candidates = fetch_trending_twitter_videos(language=lang, limit=10)
+        candidates = fetch_trending_twitter_videos(language=lang, limit=max(16, daily_target * 4))
         added = 0
         work_dir = settings.output_dir / "twitter_reels" / lang
 
@@ -1309,20 +1360,21 @@ def ingest_twitter_reels_to_queue(
                 obj_key = f"reels/{lang}/{sid}_twitter.mp4"
                 public_url = store.upload_media(branded_mp4, obj_key, "video/mp4")
 
+                cand_score = int(cand.get("viral_score") or 82)
                 cand["normalized_title"] = normalize_title(cand["title"])
                 cand["normalized_url"] = normalize_url(cand["url"])
                 cand["entities"] = extract_entities(cand["title"])
                 cand["category"] = categorize_story(cand["title"], cand["summary"], language=lang)
-                cand["relevance_score"] = 82
+                cand["relevance_score"] = cand_score
                 cand["verification_status"] = "verified"
                 store.upsert_story(cand)
 
-                caption = f"{cand['title']}\n\nVia @{cand['handle']} on X\n#ZENNEWS #Trending #News"
+                caption = f"{cand['title']}\n\nVia @{cand['handle']} on X\n#ZENNEWS #Viral #Trending #News"
                 store.enqueue_post({
                     "story_id": sid,
                     "language": lang,
                     "category": cand["category"],
-                    "score": 82,
+                    "score": cand_score,
                     "format": "twitter_reel",
                     "status": "approved",
                     "is_breaking": False,

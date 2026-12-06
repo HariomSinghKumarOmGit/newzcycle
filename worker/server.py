@@ -111,7 +111,12 @@ def _scheduler_loop() -> None:
                         if summary.get("skipped") or summary.get("processed_count", 0) > 0:
                             _scheduler_status["last_slot"] = slot
                             try:
-                                tw_counts = ingest_twitter_reels_to_queue(SupabaseStore(cfg), languages=("en", "hi"), daily_target=2, cfg=cfg)
+                                tw_counts = ingest_twitter_reels_to_queue(
+                                    SupabaseStore(cfg),
+                                    languages=("en", "hi"),
+                                    daily_target=DAILY_QUOTAS["twitter_reel"],
+                                    cfg=cfg,
+                                )
                                 if any(tw_counts.values()):
                                     log.info("Enqueued Twitter/X branded reels: %s", tw_counts)
                             except Exception as tw_exc:

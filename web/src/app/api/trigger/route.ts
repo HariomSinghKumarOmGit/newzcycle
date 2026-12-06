@@ -64,7 +64,7 @@ async function fetchSmartScheduleSummary(admin: SupabaseClient) {
     last_scheduled_slot: lastScheduledSlot,
     last_run_at: lastRunAt,
     last_carousel_date: lastCarouselDate,
-    quotas: { reel: 4, post: 2, carousel: 1, twitter_reel: 2 },
+    quotas: { reel: 4, post: 2, carousel: 1, twitter_reel: 4 },
     today,
   };
 }
