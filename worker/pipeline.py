@@ -18,6 +18,7 @@ from ai_director import (
     _image_url_key,
     enrich_brief_for_edition,
     generate_post_brief,
+    resolve_distinct_images,
     resolve_two_distinct_images,
 )
 from config import Settings, get_settings
@@ -825,16 +826,22 @@ def _execute_cycle_languages(
                         char_provider = "extracted-web-images"
                         used_fps = _merge_used_images(lang, state, store, cycle_used_images)
                         resolved_meta: list[dict[str, str]] = []
-                        news_photo_uri, second_photo_uri = resolve_two_distinct_images(
+                        # Resolve up to 4 strictly unique real photos for carousels (ZERO reuse across slides!), 2 for singles/Reels
+                        desired_photos = 4 if is_carousel else 2
+                        photo_uris = resolve_distinct_images(
                             story,
                             brief,
                             stories,
+                            max_photos=desired_photos,
                             char_uri=char_uri,
                             used_fingerprints=used_fps,
                             prefer_companion_for_second=(tpl_override == "morning_zennews"),
                             language=lang,
                             resolved_meta=resolved_meta,
                         )
+                        news_photo_uri = photo_uris[0] if len(photo_uris) >= 1 else ""
+                        second_photo_uri = photo_uris[1] if len(photo_uris) >= 2 else ""
+                        extra_photo_uris = photo_uris[2:] if len(photo_uris) >= 3 else []
 
                         if not news_photo_uri:
                             log.warning("[%s] Skipping %s (%s): no real non-repeated photo found", lang, sid, story_title[:55])
@@ -906,6 +913,7 @@ def _execute_cycle_languages(
                                     out_dir=cfg.output_dir / lang,
                                     settings=cfg,
                                     second_photo_uri=second_photo_uri,
+                                    extra_photo_uris=extra_photo_uris,
                                     cycle_index=idx + picked,
                                     slide_size=post_size,
                                     style=c_style,

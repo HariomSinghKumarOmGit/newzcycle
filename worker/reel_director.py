@@ -182,11 +182,11 @@ def _base_html(
     position: absolute; top: 0; left: 0; right: 0; height: 10px;
     background: #F5E628; z-index: 20;
   }}
-  /* Pure-black @thedearcrush-inspired Reel framing: hook above video, payoff below, 3:4 grid safe */
+  /* Active 9:16 Reels safe zone (news-typography-system): top >= 220px, bottom >= 340px, side >= 64px */
   .hook-zone {{
-    position: absolute; left: 54px; right: 54px; top: 245px; min-height: 190px;
+    position: absolute; left: 64px; right: 64px; top: 278px; min-height: 170px;
     display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-    text-align: center; gap: 14px; z-index: 12; padding-bottom: 24px;
+    text-align: center; gap: 14px; z-index: 12; padding-bottom: 20px;
   }}
   .hook-pill {{
     display: inline-block; background: #C8102E; color: #FFFFFF;
@@ -201,28 +201,28 @@ def _base_html(
   .hook-text .yh {{ color: #F5E628; }}
   .hook-text .rh {{ color: #FF4D5E; }}
   .media-stage {{
-    position: absolute; left: 32px; right: 32px; top: 470px; height: 820px;
+    position: absolute; left: 64px; right: 64px; top: 472px; height: 740px;
     display: flex; align-items: center; justify-content: center;
-    overflow: hidden; border-radius: 22px; background: #0D0D0D; z-index: 6;
+    overflow: hidden; border-radius: 22px; background: #0D0D10; z-index: 6;
     border: 2px solid rgba(255,255,255,0.16);
   }}
   .media-stage img {{
-    width: 100%; height: 100%; object-fit: cover; object-position: center 22%;
-    filter: contrast(1.06) saturate(1.08);
+    width: 100%; height: 100%; object-fit: contain; object-position: center center;
+    filter: contrast(1.05) saturate(1.06);
   }}
   .wm-strip {{
-    position: absolute; left: 50%; transform: translateX(-50%); top: 1228px;
-    font-family: 'Montserrat', sans-serif; font-size: 20px; font-weight: 800;
+    position: absolute; left: 50%; transform: translateX(-50%); top: 1164px;
+    font-family: 'Montserrat', sans-serif; font-size: 19px; font-weight: 800;
     letter-spacing: 0.24em; text-transform: uppercase;
     color: rgba(255,255,255,0.82); text-shadow: 0 2px 10px rgba(0,0,0,0.9); z-index: 14;
   }}
   .bot-zone {{
-    position: absolute; left: 54px; right: 54px; top: 1320px;
-    display: flex; flex-direction: column; align-items: center; text-align: center;
-    gap: 18px; z-index: 12;
+    position: absolute; left: 64px; right: 64px; top: 1244px; bottom: 340px;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    text-align: center; gap: 18px; z-index: 12;
   }}
   .payoff-text {{
-    font-size: 36px; line-height: 1.28; font-weight: 800; color: #FFFFFF;
+    font-size: 34px; line-height: 1.30; font-weight: 800; color: #FFFFFF;
   }}
   .payoff-text .yh {{ color: #F5E628; }}
   .cta-pill {{
@@ -232,20 +232,20 @@ def _base_html(
   }}
   .brand-foot {{
     font-family: 'Montserrat', sans-serif; font-size: 20px; font-weight: 800;
-    letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.62);
+    letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.68);
   }}
   .cta-card {{
-    width: 100%; padding: 44px 38px; border-radius: 26px;
-    background: #111111; border: 4px solid #F5E628;
-    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 24px;
-    box-shadow: 0 24px 60px rgba(245,230,40,0.16);
+    width: 100%; padding: 46px 40px; border-radius: 26px;
+    background: #111115; border: 4px solid #F5E628;
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px;
+    box-shadow: 0 24px 60px rgba(245,230,40,0.14);
   }}
   .poll-tag {{
-    position: absolute; top: 185px; right: 42px;
+    position: absolute; top: 220px; right: 64px;
     background: rgba(245,230,40,0.16); border: 2px solid #F5E628; color: #F5E628;
     font-family: 'Montserrat', 'Noto Sans Devanagari', sans-serif;
-    font-size: 20px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
-    padding: 8px 18px; border-radius: 999px; z-index: 16;
+    font-size: 19px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 7px 18px; border-radius: 999px; z-index: 16;
   }}
   .poll-mini {{
     display: flex; align-items: center; justify-content: center; gap: 14px;
@@ -354,15 +354,14 @@ def _render_html_beat_frames(
     comment_hint = html.escape("💬 कमेंट में \"A\" या \"B\" लिखो 👇" if language == "hi" else "💬 Comment \"A\" or \"B\" Below 👇")
     save_share_cue = html.escape("🔖 सेव करो  •  ↗️ दोस्त को भेजो" if language == "hi" else "🔖 Save This  •  ↗️ Send To Group Chat")
 
-    second_img = photo2_uri if (photo2_uri and photo2_uri != photo_uri) else photo_uri
-    decoded_img = _decode_image(photo_uri=photo_uri, photo_path=photo_path)
-    fx, fy = _compute_subject_focal_point(decoded_img) if decoded_img is not None else (0.50, 0.25)
-    pos_css = f"object-position:{fx * 100:.0f}% {max(12, min(42, fy * 100)):.0f}%;"
+    # STRICT ZERO PHOTO REUSE: Beat 2 only displays photo2_uri if genuinely distinct from photo_uri!
+    second_img = photo2_uri if (photo2_uri and photo2_uri != photo_uri) else ""
+    bullets_clean = [html.escape(str(b).strip()) for b in (brief.get("bullets") or []) if str(b).strip()][:3]
 
-    # Beat 1 Photo Layer (kinetic zoom in FFmpeg) — pure black background + centered framed photo
+    # Beat 1 Photo Layer (kinetic zoom in FFmpeg) — pure black background + centered uncropped photo
     b1_photo_body = f"""
     <div class="media-stage" style="border-color:rgba(245,230,40,0.42);">
-      {f'<img src="{photo_uri}" style="{pos_css}" />' if photo_uri else ''}
+      {f'<img src="{photo_uri}" />' if photo_uri else ''}
     </div>"""
 
     # Stationary UI Overlay (always visible at frame 0.0s — zero intro delay + interactive teaser!)
@@ -378,19 +377,29 @@ def _render_html_beat_frames(
       <div class="brand-foot">{follow_cue}</div>
     </div>"""
 
-    # Beat 2: Second angle / photo + payoff context + mini interactive poll preview
+    # Beat 2: Distinct 2nd photo OR high-contrast Key Facts text card (NEVER reuse photo 1!)
+    if second_img:
+        b2_stage = f'<div class="media-stage"><img src="{second_img}" /></div><div class="wm-strip">— {brand_upper} —</div>'
+    else:
+        fact_items = "".join(
+            f'<div style="display:flex;align-items:flex-start;gap:16px;background:#141418;border-left:8px solid #F5E628;border-radius:16px;padding:24px;text-align:left;">'
+            f'<span style="flex:0 0 44px;height:44px;border-radius:12px;background:#F5E628;color:#0A0A0A;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:24px;">{i}</span>'
+            f'<span style="font-size:30px;font-weight:700;line-height:1.34;color:#FFFFFF;">{txt}</span></div>'
+            for i, txt in enumerate(bullets_clean or [bot_raw], start=1)
+        )
+        b2_stage = (
+            f'<div class="media-stage" style="background:#000000;border:none;flex-direction:column;gap:20px;padding:10px 4px;">'
+            f'{fact_items}</div>'
+        )
     b2_body = f"""
     <div class="poll-tag">{vote_hint}</div>
     <div class="hook-zone">
       <div class="hook-pill" style="background:#F5E628;color:#0A0A0A;">{kicker}</div>
       <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
     </div>
-    <div class="media-stage">
-      {f'<img src="{second_img}" style="{pos_css}" />' if second_img else ''}
-    </div>
-    <div class="wm-strip">— {brand_upper} —</div>
+    {b2_stage}
     <div class="bot-zone">
-      <div class="payoff-text" style="font-size:32px;">{bot_html}</div>
+      <div class="payoff-text" style="font-size:31px;">{bot_html}</div>
       <div class="poll-mini">
         <span class="pm-pill pm-a">A: {poll_a}</span>
         <span style="font-weight:900;font-size:22px;color:#FFFFFF;">VS</span>

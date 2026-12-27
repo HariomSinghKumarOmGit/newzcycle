@@ -70,7 +70,7 @@ def _framed_photo_box(
     radius_px: int = 22,
     badge_html: str = "",
 ) -> str:
-    """Display FULL uncropped photo over a dark blurred ambient copy — ZERO sliced faces."""
+    """Display FULL uncropped photo once (ZERO duplicate <img> tags, ZERO sliced faces)."""
     if not img_uri:
         return (
             f'<div style="position:relative;width:100%;height:{height_px}px;'
@@ -78,9 +78,8 @@ def _framed_photo_box(
         )
     return (
         f'<div style="position:relative;width:100%;height:{height_px}px;overflow:hidden;'
-        f'border-radius:{radius_px}px;background:#0D0D10;{border_css}">'
-        f'<img src="{img_uri}" style="position:absolute;inset:-24px;width:calc(100% + 48px);'
-        f'height:calc(100% + 48px);object-fit:cover;filter:blur(22px) brightness(0.35) saturate(1.15);" />'
+        f'border-radius:{radius_px}px;'
+        f'background:radial-gradient(circle at 50% 40%, #1C1C22 0%, #0A0A0D 100%);{border_css}">'
         f'<img src="{img_uri}" style="position:relative;z-index:2;width:100%;height:100%;'
         f'object-fit:contain;object-position:center center;" />'
         f'{badge_html}'
@@ -193,7 +192,7 @@ def _shared_css(card_top: int, card_h: int, w: int, fs: float, primary: str, sec
       .yh {{ color:{primary}; }}
       .footer {{
         display:flex; justify-content:space-between; align-items:center;
-        padding:{int(16*fs)}px {int(40*fs)}px {int(20*fs)}px;
+        padding:{int(16*fs)}px {int(64*fs)}px {int(20*fs)}px;
         border-top:2px solid rgba(255,255,255,0.14); background:#0A0A0C;
         font-family:'Montserrat','Noto Sans Devanagari',sans-serif;
         font-size:{int(19*fs)}px; font-weight:800; letter-spacing:0.08em;
@@ -206,26 +205,27 @@ def _shared_css(card_top: int, card_h: int, w: int, fs: float, primary: str, sec
       }}
       .top-strip {{
         position:relative; display:flex; justify-content:space-between; align-items:center;
-        padding:{int(28*fs)}px {int(40*fs)}px {int(18*fs)}px;
+        padding:{int(28*fs)}px {int(64*fs)}px {int(18*fs)}px;
         border-bottom:4px solid {primary}; background:#111114;
       }}
       .tag-badge {{
         display:inline-block; background:{secondary}; color:#FFFFFF;
-        font-family:'Oswald','Noto Sans Devanagari',sans-serif;
-        font-size:{int(23*fs)}px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;
-        padding:{int(7*fs)}px {int(20*fs)}px; border-radius:999px;
+        font-family:'Montserrat','Noto Sans Devanagari',sans-serif;
+        font-size:{int(21*fs)}px; font-weight:800; letter-spacing:0.08em; text-transform:uppercase;
+        padding:{int(8*fs)}px {int(20*fs)}px; border-radius:999px;
       }}
       .snum {{
-        font-family:'Oswald',sans-serif; font-size:{int(42*fs)}px; font-weight:700;
-        color:{primary}; line-height:1;
+        font-family:'Montserrat',sans-serif; font-size:{int(34*fs)}px; font-weight:900;
+        color:{primary}; line-height:1; letter-spacing:0.04em;
       }}
       .pad-body {{
-        flex:1; padding:{int(30*fs)}px {int(42*fs)}px; display:flex; flex-direction:column;
-        justify-content:space-between; gap:{int(22*fs)}px; overflow:hidden;
+        flex:1; padding:{int(32*fs)}px {int(64*fs)}px; display:flex; flex-direction:column;
+        justify-content:space-between; gap:{int(24*fs)}px; overflow:hidden;
       }}
       .sec-h {{
-        font-size:{int((48 if is_hi else 52)*fs)}px; font-weight:900;
-        line-height:{"1.22" if is_hi else "1.10"}; color:#FFFFFF; letter-spacing:{"0" if is_hi else "-0.02em"};
+        font-size:{int((46 if is_hi else 50)*fs)}px; font-weight:900;
+        line-height:{"1.24" if is_hi else "1.12"}; color:#FFFFFF; letter-spacing:{"0" if is_hi else "-0.02em"};
+        text-align:left;
       }}
       .info-box {{
         background:#141418; border:2px solid rgba(255,255,255,0.12);
@@ -233,61 +233,75 @@ def _shared_css(card_top: int, card_h: int, w: int, fs: float, primary: str, sec
         padding:{int(30*fs)}px {int(32*fs)}px;
       }}
       .lead-p {{
-        font-size:{int((34 if is_hi else 36)*fs)}px; font-weight:700;
-        line-height:{"1.44" if is_hi else "1.34"}; color:#F8FAFC;
+        font-size:{int((32 if is_hi else 34)*fs)}px; font-weight:600;
+        line-height:{"1.46" if is_hi else "1.40"}; color:#F8FAFC; text-align:left;
       }}
       .fact-card {{
         display:flex; align-items:flex-start; gap:{int(22*fs)}px;
         background:#141418; border:2px solid rgba(255,255,255,0.14);
         border-left:10px solid {primary}; border-radius:{int(22*fs)}px;
-        padding:{int(34*fs)}px {int(32*fs)}px;
+        padding:{int(32*fs)}px {int(30*fs)}px;
       }}
       .fact-num {{
-        flex:0 0 {int(58*fs)}px; height:{int(58*fs)}px; border-radius:{int(16*fs)}px;
+        flex:0 0 {int(56*fs)}px; height:{int(56*fs)}px; border-radius:{int(14*fs)}px;
         background:{primary}; color:#0A0A0A;
+        display:flex; align-items:center; justify-content:center;
+        font-family:'Montserrat',sans-serif; font-size:{int(28*fs)}px; font-weight:900;
+      }}
+      .fact-txt {{
+        font-size:{int((31 if is_hi else 32)*fs)}px; font-weight:700;
+        line-height:{"1.42" if is_hi else "1.34"}; color:#FFFFFF; text-align:left;
+      }}
+      /* Redesigned Last-Slide Interactive Poll UI (aligned to 9:16 safe zones, zero hollow void) */
+      .poll-shell {{
+        flex:1; padding:{int(42*fs)}px {int(64*fs)}px;
+        display:flex; flex-direction:column; justify-content:space-between; gap:{int(28*fs)}px;
+      }}
+      .poll-hero {{
+        background:linear-gradient(155deg, #17171D 0%, #0E0E12 100%);
+        border:3px solid {primary}; border-radius:{int(26*fs)}px;
+        padding:{int(42*fs)}px {int(36*fs)}px; text-align:left;
+        display:flex; flex-direction:column; gap:{int(20*fs)}px;
+      }}
+      .poll-q {{
+        font-size:{int((48 if is_hi else 52)*fs)}px; font-weight:900;
+        line-height:{"1.24" if is_hi else "1.14"}; color:{primary};
+      }}
+      .poll-sub {{
+        font-size:{int((28 if is_hi else 29)*fs)}px; font-weight:600;
+        line-height:1.40; color:rgba(255,255,255,0.86); text-align:left;
+      }}
+      .poll-stack {{
+        display:flex; flex-direction:column; gap:{int(20*fs)}px; width:100%;
+      }}
+      .poll-row {{
+        display:flex; align-items:center; justify-content:space-between;
+        padding:{int(30*fs)}px {int(32*fs)}px; border-radius:{int(22*fs)}px;
+        font-weight:900;
+      }}
+      .poll-left {{ display:flex; align-items:center; gap:{int(22*fs)}px; }}
+      .poll-row .key {{
+        width:{int(60*fs)}px; height:{int(60*fs)}px; border-radius:16px;
         display:flex; align-items:center; justify-content:center;
         font-family:'Montserrat',sans-serif; font-size:{int(30*fs)}px; font-weight:900;
       }}
-      .fact-txt {{
-        font-size:{int((33 if is_hi else 34)*fs)}px; font-weight:700;
-        line-height:{"1.40" if is_hi else "1.30"}; color:#FFFFFF;
-      }}
-      .poll-shell {{
-        flex:1; padding:{int(38*fs)}px {int(42*fs)}px;
-        display:flex; flex-direction:column; justify-content:space-between; gap:{int(26*fs)}px;
-      }}
-      .poll-card {{
-        flex:1; padding:{int(48*fs)}px {int(40*fs)}px;
-        border-radius:{int(28*fs)}px; background:#121216; border:4px solid {primary};
-        display:flex; flex-direction:column; justify-content:center; align-items:center;
-        text-align:center; gap:{int(34*fs)}px;
-      }}
-      .poll-q {{
-        font-size:{int((52 if is_hi else 56)*fs)}px; font-weight:900; line-height:1.18; color:{primary};
-      }}
-      .poll-grid {{ display:grid; grid-template-columns:1fr 1fr; gap:{int(22*fs)}px; width:100%; }}
-      .poll-btn {{
-        padding:{int(44*fs)}px {int(20*fs)}px; border-radius:{int(22*fs)}px;
-        display:flex; flex-direction:column; align-items:center; justify-content:center; gap:{int(16*fs)}px;
-        font-weight:900;
-      }}
-      .poll-btn .key {{
-        width:{int(64*fs)}px; height:{int(64*fs)}px; border-radius:50%;
-        display:flex; align-items:center; justify-content:center;
-        font-family:'Montserrat',sans-serif; font-size:{int(34*fs)}px; font-weight:900;
-      }}
-      .poll-btn .lbl {{ font-size:{int(34*fs)}px; line-height:1.18; }}
+      .poll-row .lbl {{ font-size:{int(34*fs)}px; line-height:1.18; }}
+      .poll-arrow {{ font-size:{int(24*fs)}px; font-weight:900; letter-spacing:0.06em; opacity:0.88; }}
       .btn-a {{ background:{primary}; color:#0A0A0A; }}
       .btn-a .key {{ background:#0A0A0A; color:{primary}; }}
       .btn-b {{ background:{secondary}; color:#FFFFFF; }}
       .btn-b .key {{ background:#FFFFFF; color:{secondary}; }}
-      .comment-pill {{
-        background:#FFFFFF; color:#0A0A0A; font-size:{int(30*fs)}px; font-weight:900;
-        padding:{int(18*fs)}px {int(38*fs)}px; border-radius:999px;
+      .poll-actions {{
+        display:grid; grid-template-columns:1fr 1fr 1fr; gap:{int(14*fs)}px; width:100%;
       }}
-      .engage-strip {{
-        font-size:{int(26*fs)}px; font-weight:800; color:rgba(255,255,255,0.90);
-        padding-top:{int(18*fs)}px; border-top:1px solid rgba(255,255,255,0.18); width:100%;
+      .act-chip {{
+        background:#16161B; border:2px solid rgba(255,255,255,0.16); border-radius:16px;
+        padding:{int(18*fs)}px {int(12*fs)}px; text-align:center;
+        font-size:{int(22*fs)}px; font-weight:800; color:#FFFFFF;
+      }}
+      .comment-pill {{
+        background:#FFFFFF; color:#0A0A0A; font-size:{int(28*fs)}px; font-weight:900;
+        padding:{int(20*fs)}px {int(28*fs)}px; border-radius:18px; text-align:center; width:100%;
       }}
     """
 
@@ -319,9 +333,23 @@ def _render_slide(
     cover_bot = str(ctx.get("bottom_bar_text") or ctx.get("sub") or "")
     bot_hl = str(ctx.get("bottom_highlight") or "")
     kicker = _esc(str(ctx.get("kicker") or ("वायरल अपडेट" if is_hi else "VIRAL BRIEF")).replace("•", "·"))
-    img1 = ctx.get("hero_photo") or ""
-    img2 = ctx.get("second_photo") or ""
-    has_distinct_img2 = bool(img2 and img2 != img1)
+    # STRICT ZERO PHOTO REUSE ACROSS ALL 6 SLIDES:
+    # Build ordered list of genuinely unique photo URIs:
+    #   slot 0 -> Slide 1 (Cover)
+    #   slot 1 -> Slide 2 (01 • What Happened)
+    #   slot 2 -> Slide 3 (02 • Key Details)
+    #   slot 3 -> Slide 5 (04 • What's Next / Quote bg)
+    # Slides 4 & 6 are clean typography / interactive Poll UI (zero photos).
+    unique_photos: list[str] = []
+    for cand in [ctx.get("hero_photo"), ctx.get("second_photo"), *(ctx.get("extra_photos") or [])]:
+        sc = str(cand or "").strip()
+        if sc and sc not in unique_photos:
+            unique_photos.append(sc)
+    p_slide1 = unique_photos[0] if len(unique_photos) >= 1 else ""
+    p_slide2 = unique_photos[1] if len(unique_photos) >= 2 else ""
+    p_slide3 = unique_photos[2] if len(unique_photos) >= 3 else ""
+    p_slide5 = unique_photos[3] if len(unique_photos) >= 4 else ""
+
     handle = _esc(ctx.get("brand_handle") or "@zennews.daily")
     brand_u = _esc((ctx.get("brand_name") or "ZENNEWS").strip().upper())
 
@@ -329,17 +357,17 @@ def _render_slide(
     swipe_lbl = "स्वाइप करें →" if is_hi else "SWIPE →"
     dots_html = _dots(slide_num, 6, accent=primary)
 
-    # --- SLIDE 1: FULL-FRAME UNCROPPED COVER ---
+    # --- SLIDE 1: FULL-FRAME UNCROPPED COVER (Photo #1) ---
     if slide_num == 1:
         top_bg = primary if cover_yellow else "#0B0B0F"
         top_fg = "#0A0A0A" if cover_yellow else "#FFFFFF"
         border_bot = f"border-bottom:5px solid {primary};" if not cover_yellow else ""
         badge = (
-            f'<div style="position:absolute;left:{int(28*fs)}px;bottom:{int(22*fs)}px;z-index:4;" '
+            f'<div style="position:absolute;left:{int(64*fs)}px;bottom:{int(22*fs)}px;z-index:4;" '
             f'class="tag-badge">{kicker}</div>'
         )
         cover_photo = _framed_photo_box(
-            img1,
+            p_slide1,
             height_px=int(690 * fs),
             border_css="border:none;",
             radius_px=0,
@@ -347,26 +375,31 @@ def _render_slide(
         )
         body = f"""
         <div class="card">
-          <div style="position:relative;background:{top_bg};color:{top_fg};{border_bot}padding:{int(48*fs)}px {int(42*fs)}px {int(32*fs)}px;text-align:center;min-height:{int(250*fs)}px;display:flex;align-items:center;justify-content:center;">
+          <div style="position:relative;background:{top_bg};color:{top_fg};{border_bot}padding:{int(48*fs)}px {int(64*fs)}px {int(32*fs)}px;text-align:center;min-height:{int(250*fs)}px;display:flex;align-items:center;justify-content:center;">
             {_brand_pill(ctx["brand_name"], fs)}
             <div style="font-size:{head_sz}px;font-weight:900;line-height:{"1.26" if is_hi else "1.14"};letter-spacing:{"0" if is_hi else "-0.02em"};">{head_html}</div>
           </div>
           {cover_photo}
-          <div style="background:#0A0A0A;padding:{int(28*fs)}px {int(40*fs)}px;text-align:center;border-top:4px solid {primary};flex:1;display:flex;align-items:center;justify-content:center;">
+          <div style="background:#0A0A0A;padding:{int(28*fs)}px {int(64*fs)}px;text-align:center;border-top:4px solid {primary};flex:1;display:flex;align-items:center;justify-content:center;">
             <div style="font-size:{int(32*fs)}px;font-weight:800;line-height:1.30;color:#FFFFFF;">{_highlight_inline(cover_bot, bot_hl, "yh")}</div>
           </div>
           <div class="footer">{dots_html}<span class="swipe-pill">{swipe_lbl}</span></div>
         </div>"""
         return _wrap_doc(ctx["lang"], w, h, fonts_link, css, body)
 
-    # --- SLIDE 2: 01 • WHAT HAPPENED (FULL-FRAME PHOTO + UNIQUE SETUP COPY) ---
+    # --- SLIDE 2: 01 • WHAT HAPPENED (Photo #2 ONLY — never reuses Photo #1!) ---
     if slide_num == 2:
         s2 = mid_slides[0]
-        p_box = _framed_photo_box(img1, height_px=int(640 * fs), border_css=f"border:3px solid {primary};")
+        if p_slide2:
+            p_box = _framed_photo_box(p_slide2, height_px=int(620 * fs), border_css=f"border:3px solid {primary};")
+            mid_style = ""
+        else:
+            p_box = ""
+            mid_style = "justify-content:center;gap:40px;"
         body = f"""
         <div class="card">
           <div class="top-strip"><span class="tag-badge">01 • {_esc(s2['tag'])}</span><span class="snum">02/06</span></div>
-          <div class="pad-body">
+          <div class="pad-body" style="{mid_style}">
             <div class="sec-h">{_highlight_inline(s2['headline'], hl_words, 'yh')}</div>
             {p_box}
             <div class="info-box">
@@ -377,7 +410,7 @@ def _render_slide(
         </div>"""
         return _wrap_doc(ctx["lang"], w, h, fonts_link, css, body)
 
-    # --- SLIDE 3: 02 • KEY DETAILS / CLEAN COMPARISON ---
+    # --- SLIDE 3: 02 • KEY DETAILS (Photo #3 ONLY — never reuses Photo #1 or #2!) ---
     if slide_num == 3:
         s3 = mid_slides[1]
         l_lbl = str(ctx.get("compare_left_label") or "").strip()
@@ -387,30 +420,41 @@ def _render_slide(
         use_vs = bool(ctx.get("is_comparison") and l_stat and r_stat)
 
         if use_vs:
-            visual_block = f"""
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;width:100%;">
+            stat_grid = f"""
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;width:100%;">
               <div style="background:#141418;border:3px solid {primary};border-radius:22px;padding:{int(42*fs)}px {int(24*fs)}px;text-align:center;">
-                <span style="display:inline-block;background:{secondary};color:#FFFFFF;padding:8px 24px;border-radius:999px;font-family:'Oswald','Noto Sans Devanagari',sans-serif;font-size:{int(26*fs)}px;font-weight:700;letter-spacing:0.06em;">{_esc(l_lbl or 'PART 1')}</span>
-                <div style="margin-top:{int(22*fs)}px;color:{primary};font-size:{int(54*fs)}px;font-weight:900;line-height:1.08;">{_esc(l_stat)}</div>
+                <span style="display:inline-block;background:{secondary};color:#FFFFFF;padding:8px 24px;border-radius:999px;font-family:'Montserrat','Noto Sans Devanagari',sans-serif;font-size:{int(24*fs)}px;font-weight:800;letter-spacing:0.06em;">{_esc(l_lbl or 'PART 1')}</span>
+                <div style="margin-top:{int(22*fs)}px;color:{primary};font-size:{int(52*fs)}px;font-weight:900;line-height:1.08;">{_esc(l_stat)}</div>
               </div>
               <div style="background:#141418;border:3px solid {secondary};border-radius:22px;padding:{int(42*fs)}px {int(24*fs)}px;text-align:center;">
-                <span style="display:inline-block;background:{primary};color:#0A0A0A;padding:8px 24px;border-radius:999px;font-family:'Oswald','Noto Sans Devanagari',sans-serif;font-size:{int(26*fs)}px;font-weight:700;letter-spacing:0.06em;">{_esc(r_lbl or 'UPDATE')}</span>
-                <div style="margin-top:{int(22*fs)}px;color:#FFFFFF;font-size:{int(54*fs)}px;font-weight:900;line-height:1.08;">{_esc(r_stat)}</div>
+                <span style="display:inline-block;background:{primary};color:#0A0A0A;padding:8px 24px;border-radius:999px;font-family:'Montserrat','Noto Sans Devanagari',sans-serif;font-size:{int(24*fs)}px;font-weight:800;letter-spacing:0.06em;">{_esc(r_lbl or 'UPDATE')}</span>
+                <div style="margin-top:{int(22*fs)}px;color:#FFFFFF;font-size:{int(52*fs)}px;font-weight:900;line-height:1.08;">{_esc(r_stat)}</div>
               </div>
             </div>
-            {_framed_photo_box(img2 if has_distinct_img2 else img1, height_px=int(480 * fs), border_css="border:2px solid rgba(255,255,255,0.16);")}
             """
-        else:
+            visual_block = stat_grid + (_framed_photo_box(p_slide3, height_px=int(460 * fs), border_css="border:2px solid rgba(255,255,255,0.16);") if p_slide3 else "")
+            mid_style = ""
+        elif p_slide3:
             visual_block = _framed_photo_box(
-                img2 if has_distinct_img2 else img1,
-                height_px=int(640 * fs),
+                p_slide3,
+                height_px=int(620 * fs),
                 border_css=f"border:3px solid {secondary};",
             )
+            mid_style = ""
+        else:
+            visual_block = (
+                f'<div style="background:linear-gradient(135deg,#17171D 0%,#0E0E13 100%);'
+                f'border:3px solid {secondary};border-radius:24px;padding:{int(44*fs)}px {int(38*fs)}px;">'
+                f'<div style="font-size:{int(22*fs)}px;font-weight:900;letter-spacing:0.12em;color:{primary};margin-bottom:14px;">'
+                f'{"अहम तथ्य" if is_hi else "KEY HIGHLIGHT"}</div>'
+                f'<div style="font-size:{int(38*fs)}px;font-weight:900;line-height:1.28;color:#FFFFFF;">{_esc(ctx.get("h_hi") or s3["headline"])}</div></div>'
+            )
+            mid_style = "justify-content:center;gap:34px;"
 
         body = f"""
         <div class="card">
           <div class="top-strip"><span class="tag-badge">02 • {_esc(s3['tag'])}</span><span class="snum">03/06</span></div>
-          <div class="pad-body">
+          <div class="pad-body" style="{mid_style}">
             <div class="sec-h" style="color:{primary};">{_esc(s3['headline'])}</div>
             {visual_block}
             <div class="info-box" style="border-left-color:{secondary};">
@@ -421,7 +465,7 @@ def _render_slide(
         </div>"""
         return _wrap_doc(ctx["lang"], w, h, fonts_link, css, body)
 
-    # --- SLIDE 4: 03 • 3 DISTINCT SAVE-WORTHY FACTS (BALANCED FULL HEIGHT) ---
+    # --- SLIDE 4: 03 • 3 DISTINCT SAVE-WORTHY FACTS (ZERO PHOTOS) ---
     if slide_num == 4:
         s4 = mid_slides[2]
         pts = s4.get("points") or []
@@ -430,7 +474,7 @@ def _render_slide(
         body = f"""
         <div class="card">
           <div class="top-strip"><span class="tag-badge">🔖 {_esc(s4['tag'])}</span><span class="snum">04/06</span></div>
-          <div class="pad-body" style="justify-content:space-between;padding:{int(42*fs)}px {int(44*fs)}px;">
+          <div class="pad-body" style="justify-content:space-between;padding:{int(42*fs)}px {int(64*fs)}px;">
             <div>
               <div style="font-size:{int(22*fs)}px;font-weight:900;letter-spacing:0.12em;color:{primary};margin-bottom:{int(10*fs)}px;">03 • {'मुख्य बातें' if is_hi else 'QUICK BREAKDOWN'}</div>
               <div class="sec-h">{_esc(s4['headline'])}</div>
@@ -440,29 +484,33 @@ def _render_slide(
               <div class="fact-card"><div class="fact-num">2</div><div class="fact-txt">{_esc(f2)}</div></div>
               <div class="fact-card"><div class="fact-num">3</div><div class="fact-txt">{_esc(f3)}</div></div>
             </div>
-            <div style="background:rgba(245,230,40,0.12);border:2px solid {primary};border-radius:18px;padding:{int(20*fs)}px {int(24*fs)}px;text-align:center;font-size:{int(26*fs)}px;font-weight:800;color:{primary};">{save_note}</div>
+            <div style="background:rgba(245,230,40,0.12);border:2px solid {primary};border-radius:18px;padding:{int(20*fs)}px {int(24*fs)}px;text-align:center;font-size:{int(25*fs)}px;font-weight:800;color:{primary};">{save_note}</div>
           </div>
           <div class="footer">{dots_html}<span class="swipe-pill">{swipe_lbl}</span></div>
         </div>"""
         return _wrap_doc(ctx["lang"], w, h, fonts_link, css, body)
 
-    # --- SLIDE 5: 04 • WHAT'S NEXT / BIG TAKEAWAY + QUOTE ---
+    # --- SLIDE 5: 04 • WHAT'S NEXT / QUOTE (Photo #4 ONLY — else clean dark studio glow!) ---
     if slide_num == 5:
         s5 = mid_slides[3]
         qauth = _esc(str(ctx.get("quote_author") or brand_u))
-        bg_photo = img2 if has_distinct_img2 else img1
+        bg_img_el = (
+            f'<img src="{p_slide5}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.22;filter:blur(6px) contrast(1.1);" />'
+            if p_slide5
+            else ""
+        )
         body = f"""
         <div class="card">
           <div class="top-strip"><span class="tag-badge">04 • {_esc(s5['tag'])}</span><span class="snum">05/06</span></div>
-          <div style="position:relative;flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:{int(48*fs)}px;gap:{int(30*fs)}px;overflow:hidden;">
-            {f'<img src="{bg_photo}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0.20;filter:blur(6px) contrast(1.1);" />' if bg_photo else ''}
-            <div style="position:absolute;inset:0;background:radial-gradient(circle at 50% 45%, rgba(10,10,14,0.48) 0%, rgba(10,10,14,0.95) 88%);"></div>
-            <div style="position:relative;z-index:2;width:100%;text-align:center;">
-              <div class="sec-h" style="color:{primary};margin-bottom:{int(26*fs)}px;">{_esc(s5['headline'])}</div>
-              <div style="background:rgba(16,16,22,0.90);border:3px solid {primary};border-radius:28px;padding:{int(56*fs)}px {int(44*fs)}px;">
-                <div style="font-family:'Playfair Display',serif;font-size:{int(130*fs)}px;line-height:0.55;color:{primary};margin-bottom:{int(22*fs)}px;">“</div>
-                <div style="font-size:{int((40 if is_hi else 44)*fs)}px;font-weight:900;line-height:{"1.40" if is_hi else "1.28"};color:#FFFFFF;margin-bottom:{int(34*fs)}px;">{_esc(s5['body'])}</div>
-                <div style="display:inline-block;background:{secondary};color:#FFFFFF;padding:10px 28px;border-radius:999px;font-weight:800;font-size:{int(24*fs)}px;letter-spacing:0.06em;">— {qauth}</div>
+          <div style="position:relative;flex:1;display:flex;flex-direction:column;justify-content:center;align-items:stretch;padding:{int(48*fs)}px {int(64*fs)}px;overflow:hidden;background:radial-gradient(circle at 50% 35%, rgba(245,230,40,0.14) 0%, #0A0A0D 72%);">
+            {bg_img_el}
+            <div style="position:absolute;inset:0;background:radial-gradient(circle at 50% 45%, rgba(10,10,14,0.45) 0%, rgba(10,10,14,0.92) 88%);"></div>
+            <div style="position:relative;z-index:2;width:100%;">
+              <div class="sec-h" style="color:{primary};margin-bottom:{int(28*fs)}px;">{_esc(s5['headline'])}</div>
+              <div style="background:rgba(16,16,22,0.92);border:3px solid {primary};border-left:12px solid {primary};border-radius:26px;padding:{int(52*fs)}px {int(44*fs)}px;text-align:left;">
+                <div style="font-family:'Montserrat',sans-serif;font-size:{int(84*fs)}px;font-weight:900;line-height:0.6;color:{primary};margin-bottom:{int(16*fs)}px;">“</div>
+                <div style="font-size:{int((38 if is_hi else 40)*fs)}px;font-weight:800;line-height:{"1.42" if is_hi else "1.32"};color:#FFFFFF;margin-bottom:{int(34*fs)}px;">{_esc(s5['body'])}</div>
+                <div style="display:inline-block;background:{secondary};color:#FFFFFF;padding:10px 26px;border-radius:999px;font-weight:800;font-size:{int(23*fs)}px;letter-spacing:0.06em;">— {qauth}</div>
               </div>
             </div>
           </div>
@@ -470,28 +518,45 @@ def _render_slide(
         </div>"""
         return _wrap_doc(ctx["lang"], w, h, fonts_link, css, body)
 
-    # --- SLIDE 6: INTERACTIVE A vs B VOTE POLL (FULL BALANCED LAYOUT) ---
+    # --- SLIDE 6: REDESIGNED LAST UI — TIGHT, BOLD, SAFE-ZONE COMPLIANT INTERACTIVE VOTE ---
     poll_q = _esc(str(ctx.get("poll_question") or ("आपकी राय क्या है?" if is_hi else "What's Your Take?")))
     poll_a = _esc(str(ctx.get("poll_option_a") or ("सहमत 👍" if is_hi else "AGREE 👍")))
     poll_b = _esc(str(ctx.get("poll_option_b") or ("असहमत ❌" if is_hi else "DISAGREE ❌")))
-    comment_cta = _esc('💬 कमेंट में "A" या "B" लिखो 👇' if is_hi else '💬 Comment "A" or "B" Below 👇')
-    engage_line = _esc("🔖 सेव करो  •  ↗️ दोस्त को भेजो  •  ➕ फ़ॉलो करो" if is_hi else "🔖 Save  •  ↗️ Send To Group Chat  •  ➕ Follow")
+    poll_sub = _esc(
+        "नीचे कमेंट में अपना वोट लिखो और अपने दोस्तों से भी पूछो!"
+        if is_hi
+        else "Pick your side below and send this to a friend who disagrees."
+    )
+    comment_cta = _esc('💬 कमेंट में "A" या "B" लिखो 👇' if is_hi else '💬 COMMENT "A" OR "B" BELOW 👇')
+    save_lbl = _esc("🔖 सेव करो" if is_hi else "🔖 SAVE")
+    share_lbl = _esc("↗️ शेयर करो" if is_hi else "↗️ SHARE")
+    follow_lbl = _esc("➕ फ़ॉलो करो" if is_hi else "➕ FOLLOW")
     body = f"""
     <div class="card">
       <div class="top-strip"><span class="tag-badge">{'आपका वोट' if is_hi else 'YOUR VOTE'}</span><span class="snum">06/06</span></div>
       <div class="poll-shell">
-        <div class="poll-card">
-          <div style="font-size:{int(24*fs)}px;font-weight:900;letter-spacing:0.12em;color:rgba(255,255,255,0.72);text-transform:uppercase;">
-            {'आपका फैसला क्या है?' if is_hi else 'DROP YOUR VERDICT'}
+        <div class="poll-hero">
+          <div style="font-size:{int(21*fs)}px;font-weight:900;letter-spacing:0.14em;color:rgba(255,255,255,0.68);text-transform:uppercase;">
+            {'आपका फैसला' if is_hi else 'DROP YOUR VERDICT'}
           </div>
           <div class="poll-q">{poll_q}</div>
-          <div class="poll-grid">
-            <div class="poll-btn btn-a"><span class="key">A</span><span class="lbl">{poll_a}</span></div>
-            <div class="poll-btn btn-b"><span class="key">B</span><span class="lbl">{poll_b}</span></div>
+          <div class="poll-sub">{poll_sub}</div>
+        </div>
+        <div class="poll-stack">
+          <div class="poll-row btn-a">
+            <div class="poll-left"><span class="key">A</span><span class="lbl">{poll_a}</span></div>
+            <span class="poll-arrow">{'चुनें →' if is_hi else 'VOTE →'}</span>
           </div>
-          <div class="comment-pill">{comment_cta}</div>
-          <div class="engage-strip">{engage_line}</div>
-          <div style="font-family:'Montserrat',sans-serif;font-size:{int(24*fs)}px;font-weight:900;letter-spacing:0.16em;color:{primary};">— {brand_u} —</div>
+          <div class="poll-row btn-b">
+            <div class="poll-left"><span class="key">B</span><span class="lbl">{poll_b}</span></div>
+            <span class="poll-arrow">{'चुनें →' if is_hi else 'VOTE →'}</span>
+          </div>
+        </div>
+        <div class="comment-pill">{comment_cta}</div>
+        <div class="poll-actions">
+          <div class="act-chip">{save_lbl}</div>
+          <div class="act-chip">{share_lbl}</div>
+          <div class="act-chip">{follow_lbl}</div>
         </div>
       </div>
       <div class="footer">{dots_html}<span style="color:{primary};">{handle}</span></div>

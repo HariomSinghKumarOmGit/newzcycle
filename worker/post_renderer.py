@@ -545,7 +545,10 @@ def _build_viral_vs_split(ctx: dict[str, Any]) -> str:
         head_sz = int((42 if hlen > 95 else (49 if hlen > 64 else 56)) * fs)
 
     img1 = ctx["hero_photo"]
-    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else img1
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else ""
+    # STRICT ZERO PHOTO REUSE: degrade to single-photo viral_tabloid if no distinct 2nd photo exists!
+    if not img2:
+        return _build_viral_tabloid(ctx)
     l_label = _esc(ctx.get("compare_left_label") or ("पहले" if is_hi else "PART 1"))
     l_stat = _esc(ctx.get("compare_left_stat") or "")
     r_label = _esc(ctx.get("compare_right_label") or ("अब" if is_hi else "UPDATE"))
@@ -702,10 +705,11 @@ def _build_breaking_spotlight(ctx: dict[str, Any]) -> str:
       .cta {{ border-top:2px solid rgba(255,255,255,0.18); padding-top:14px; display:flex; justify-content:space-between; align-items:center; font-size:{int(24*font_scale)}px; font-weight:700; color:{accent_bg}; }}
     """
 
-    bg_el = f'<img class="bg" src="{img}" alt="" />' if img else ""
+    # STRICT ZERO PHOTO REUSE: use dark studio radial glow instead of repeating photo behind pframe
+    bg_el = ""
     pframe_el = f'<div class="pframe"><img src="{img}" alt="" /></div>' if img else ""
     body = f"""
-      {bg_el}<div class="scrim"></div>
+      <div style="position:absolute;inset:0;background:radial-gradient(circle at 25% 22%, rgba(245,230,40,0.14), transparent 55%), radial-gradient(circle at 80% 78%, rgba(225,29,72,0.16), transparent 55%), #0D0F14;"></div>
       <div class="safe">
         <div class="top"><div class="brand">{brand}</div><div class="badge">{kicker}</div></div>
         {pframe_el}
@@ -998,10 +1002,11 @@ def _build_mag_numbered_page(ctx: dict[str, Any]) -> str:
       .foot {{ display:flex; justify-content:space-between; font-size:{int(20*font_scale)}px; font-weight:700; color:#52525B; }}
     """
 
+    # STRICT ZERO PHOTO REUSE inside mag_numbered_page (banner uses img1, single thumb uses img2)
     b_el = f'<img class="banner" src="{img1}" alt="" />' if img1 else ""
-    t1_el = f'<img src="{img1}" alt="" />' if img1 else ""
+    t1_el = ""
     t2_el = f'<img src="{img2}" alt="" />' if img2 else ""
-    circ_el = f'<img class="circ" src="{img2}" alt="" />' if img2 else ""
+    circ_el = ""
     cols_html = "".join(
         f'<div class="ncol"><div class="n-idx">{i}</div><div class="n-txt">{_esc(p)}</div></div>'
         for i, p in enumerate(pts, start=1)
@@ -1144,6 +1149,7 @@ def build_post_html(
     height: int,
     settings: Settings,
     second_photo_uri: str = "",
+    extra_photo_uris: list[str] | None = None,
     cycle_index: int = 0,
     slide_index: int = 1,
     slide_total: int = 1,
@@ -1198,6 +1204,7 @@ def build_post_html(
         "shayari_text": str(brief.get("shayari_text") or ""),
         "hero_photo": hero_photo,
         "second_photo": second_photo_uri,
+        "extra_photos": list(extra_photo_uris or []),
         "score": int(story.get("psychology_score") or 94),
         "cycle_index": cycle_index,
         "slide_index": slide_index,
@@ -1360,15 +1367,17 @@ class StudioRenderer:
         out_dir: Path,
         settings: Settings,
         second_photo_uri: str = "",
+        extra_photo_uris: list[str] | None = None,
         cycle_index: int = 0,
         slide_size: tuple[int, int] = (1080, 1920),
         style: str = "style1",
     ) -> list[Path]:
-        """Render a multi-slide 9:16 Carousel (default 5-page Magazine Spread or Classic cards)."""
+        """Render a multi-slide 9:16 Carousel with STRICT ZERO photo reuse across slides."""
         lang = story.get("language", "en")
         sid = story.get("story_id", "story")
         sw, sh = slide_size
         slides_out: list[Path] = []
+        extras = list(extra_photo_uris or [])
 
         if style in ("style1", "style2", "magazine"):
             seq = STYLE1_SEQUENCE if style == "style1" else (STYLE2_SEQUENCE if style == "style2" else MAGAZINE_CAROUSEL_TEMPLATES)
@@ -1378,35 +1387,44 @@ class StudioRenderer:
                 self.render_html_to_png(
                     build_post_html(
                         story, brief, news_photo_uri, character_uri, tpl, sw, sh, settings,
-                        second_photo_uri=second_photo_uri, cycle_index=cycle_index,
-                        slide_index=idx, slide_total=total_slides,
+                        second_photo_uri=second_photo_uri, extra_photo_uris=extras,
+                        cycle_index=cycle_index, slide_index=idx, slide_total=total_slides,
                     ),
                     slide_path, sw, sh,
                 )
                 slides_out.append(slide_path)
             return slides_out
 
+        # Classic carousel: strictly distinct unique photo per slide, "" when pool exhausted
+        unique_pool: list[str] = []
+        for cand in [news_photo_uri, second_photo_uri, *extras]:
+            sc = str(cand or "").strip()
+            if sc and sc not in unique_pool:
+                unique_pool.append(sc)
+
         bullets = list(brief.get("bullets") or [brief.get("subheadline", "")])
         mid_chunks = [bullets[i : i + 2] for i in range(0, len(bullets), 2)] or [bullets]
         total_slides = 2 + len(mid_chunks)
 
-        # Slide 1: Cover
+        # Slide 1: Cover (unique photo #0)
         cover_path = out_dir / f"{lang}_{sid}_carousel_01_cover.png"
         self.render_html_to_png(
             build_post_html(
-                story, brief, news_photo_uri, character_uri, "carousel_cover", sw, sh, settings,
-                second_photo_uri=second_photo_uri, cycle_index=cycle_index,
+                story, brief, (unique_pool[0] if len(unique_pool) >= 1 else ""), character_uri,
+                "carousel_cover", sw, sh, settings,
+                second_photo_uri="", cycle_index=cycle_index,
                 slide_index=1, slide_total=total_slides,
             ),
             cover_path, sw, sh,
         )
         slides_out.append(cover_path)
 
-        # Middle Slides: Detail breakdowns
+        # Middle Slides: Detail breakdowns (unique photos #1, #2, ...)
         for idx, chunk in enumerate(mid_chunks, start=2):
             slide_brief = dict(brief)
             slide_brief["bullets"] = chunk
-            slide_photo = second_photo_uri if (idx % 2 == 1 and second_photo_uri) else news_photo_uri
+            photo_slot = idx - 1
+            slide_photo = unique_pool[photo_slot] if photo_slot < len(unique_pool) else ""
             slide_path = out_dir / f"{lang}_{sid}_carousel_{idx:02d}_slide.png"
             self.render_html_to_png(
                 build_post_html(
@@ -1417,11 +1435,11 @@ class StudioRenderer:
             )
             slides_out.append(slide_path)
 
-        # Final Slide: CTA
+        # Final Slide: CTA (zero repeated photo)
         cta_path = out_dir / f"{lang}_{sid}_carousel_{total_slides:02d}_cta.png"
         self.render_html_to_png(
             build_post_html(
-                story, brief, news_photo_uri, character_uri, "carousel_cta", sw, sh, settings,
+                story, brief, "", character_uri, "carousel_cta", sw, sh, settings,
                 cycle_index=cycle_index, slide_index=total_slides, slide_total=total_slides,
             ),
             cta_path, sw, sh,

@@ -1264,26 +1264,28 @@ def download_image_as_data_uri(url: str, timeout: float = 12.0) -> str:
     return res["data_uri"] if res else ""
 
 
-def resolve_two_distinct_images(
+def resolve_distinct_images(
     story: dict[str, Any],
     brief: dict[str, Any],
     stories_pool: list[dict[str, Any]],
+    max_photos: int = 2,
     char_uri: str = "",
     used_fingerprints: list[dict[str, str]] | None = None,
     prefer_companion_for_second: bool = False,
     language: str = "en",
     resolved_meta: list[dict[str, str]] | None = None,
-) -> tuple[str, str]:
-    """Return (primary_uri, distinct_secondary_uri) using ONLY real extracted & keyword-searched photos."""
+) -> list[str]:
+    """Return up to `max_photos` strictly unique real photos (zero URL/SHA/dHash reuse)."""
     from news_extractor import extract_search_keywords, search_web_images
 
     del char_uri  # Never use dummy / AI-generated character images
     del stories_pool  # Never borrow unrelated pool photos for the lead story
 
+    target = max(1, int(max_photos))
     blocked_fps: list[dict[str, str]] = list(used_fingerprints or [])
     tried_keys: set[str] = set()
 
-    def _try_candidates(urls: list[str], picked_fps: list[dict[str, str]], limit: int = 2) -> list[dict[str, str]]:
+    def _try_candidates(urls: list[str], picked_fps: list[dict[str, str]], limit: int) -> list[dict[str, str]]:
         for u in urls:
             if len(picked_fps) >= limit:
                 break
@@ -1312,27 +1314,26 @@ def resolve_two_distinct_images(
             story_urls.append(su)
 
     chosen: list[dict[str, str]] = []
-    _try_candidates(story_urls, chosen, limit=2)
+    _try_candidates(story_urls, chosen, limit=target)
 
-    # 2. If fewer than 2 distinct real photos, search internet by story keywords
-    if len(chosen) < 2:
+    # 2. If fewer than `target` distinct real photos, search internet by story keywords
+    if len(chosen) < target:
         ai_kws = [str(k).strip() for k in (brief.get("image_search_keywords") or []) if str(k).strip()]
         title_str = str(story.get("title") or "")
         extra_kws = [*ai_kws, extract_search_keywords(title_str, max_words=5)]
         web_urls = search_web_images(
             title_str,
-            max_images=12,
+            max_images=max(12, target * 5),
             extra_queries=extra_kws,
             language=language,
         )
-        _try_candidates(web_urls, chosen, limit=2)
+        _try_candidates(web_urls, chosen, limit=target)
 
     # 3. For Morning broadsheet's companion column, optionally resolve a distinct photo for the second story
     if prefer_companion_for_second and len(chosen) >= 1 and brief.get("second_image_url"):
         comp_chosen: list[dict[str, str]] = []
         comp_urls = [str(brief.get("second_image_url") or "")]
         comp_title = str(brief.get("second_story_title") or brief.get("second_headline") or "")
-        # Temporarily check against blocked + chosen[0]
         for u in comp_urls:
             uk = _image_url_key(u)
             if not uk or any(uk == fp.get("url_key") for fp in [*blocked_fps, chosen[0]]):
@@ -1367,9 +1368,32 @@ def resolve_two_distinct_images(
                 }
             )
 
-    img1_uri = chosen[0]["data_uri"] if len(chosen) >= 1 else ""
-    img2_uri = chosen[1]["data_uri"] if len(chosen) >= 2 else ""
-    return img1_uri, img2_uri
+    return [item["data_uri"] for item in chosen]
+
+
+def resolve_two_distinct_images(
+    story: dict[str, Any],
+    brief: dict[str, Any],
+    stories_pool: list[dict[str, Any]],
+    char_uri: str = "",
+    used_fingerprints: list[dict[str, str]] | None = None,
+    prefer_companion_for_second: bool = False,
+    language: str = "en",
+    resolved_meta: list[dict[str, str]] | None = None,
+) -> tuple[str, str]:
+    """Return (primary_uri, distinct_secondary_uri) using ONLY real extracted & keyword-searched photos."""
+    uris = resolve_distinct_images(
+        story=story,
+        brief=brief,
+        stories_pool=stories_pool,
+        max_photos=2,
+        char_uri=char_uri,
+        used_fingerprints=used_fingerprints,
+        prefer_companion_for_second=prefer_companion_for_second,
+        language=language,
+        resolved_meta=resolved_meta,
+    )
+    return (uris[0] if len(uris) >= 1 else ""), (uris[1] if len(uris) >= 2 else "")
 
 
 def _is_valid_image_bytes(raw: bytes) -> str | None:

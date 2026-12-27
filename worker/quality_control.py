@@ -94,13 +94,43 @@ _BAD_IMAGE_HINTS = (
 )
 
 
+def check_duplicate_resolved_photos(resolved_meta: list[dict[str, str]] | None = None) -> list[str]:
+    """Enforce zero photo reuse within a single post, Reel, or carousel."""
+    meta = resolved_meta or []
+    seen_urls: set[str] = set()
+    seen_shas: set[str] = set()
+    seen_dhashes: list[str] = []
+    for m in meta:
+        uk = str(m.get("url_key") or "")
+        sha = str(m.get("sha256") or "")
+        dh = str(m.get("dhash") or "")
+        if uk and uk in seen_urls:
+            return ["duplicate_photo_url_reused"]
+        if sha and sha in seen_shas:
+            return ["duplicate_photo_sha_reused"]
+        if dh and len(dh) == 16:
+            try:
+                dh_int = int(dh, 16)
+                for prev in seen_dhashes:
+                    if (dh_int ^ int(prev, 16)).bit_count() <= 6:
+                        return ["duplicate_photo_dhash_reused"]
+                seen_dhashes.append(dh)
+            except ValueError:
+                pass
+        if uk:
+            seen_urls.add(uk)
+        if sha:
+            seen_shas.add(sha)
+    return []
+
+
 def check_text_image_consistency(
     story: dict[str, Any],
     brief: dict[str, Any],
     resolved_meta: list[dict[str, str]] | None = None,
 ) -> list[str]:
-    """Check for obvious placeholder/logo images or strong headline-vs-image-caption mismatch."""
-    errors: list[str] = []
+    """Check for obvious placeholder/logo images, duplicate photos, or headline-vs-image mismatch."""
+    errors: list[str] = check_duplicate_resolved_photos(resolved_meta)
     meta_list = resolved_meta or []
     for m in meta_list:
         url = str(m.get("url") or "").lower()
