@@ -235,9 +235,54 @@ def _base_html(
     letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.62);
   }}
   .cta-card {{
-    width: 100%; padding: 48px 42px; border-radius: 26px;
-    background: #111111; border: 3px solid #F5E628;
-    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px;
+    width: 100%; padding: 44px 38px; border-radius: 26px;
+    background: #111111; border: 4px solid #F5E628;
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 24px;
+    box-shadow: 0 24px 60px rgba(245,230,40,0.16);
+  }}
+  .poll-tag {{
+    position: absolute; top: 185px; right: 42px;
+    background: rgba(245,230,40,0.16); border: 2px solid #F5E628; color: #F5E628;
+    font-family: 'Montserrat', 'Noto Sans Devanagari', sans-serif;
+    font-size: 20px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 8px 18px; border-radius: 999px; z-index: 16;
+  }}
+  .poll-mini {{
+    display: flex; align-items: center; justify-content: center; gap: 14px;
+    width: 100%; margin-top: 4px;
+  }}
+  .pm-pill {{
+    padding: 10px 22px; border-radius: 999px; font-size: 24px; font-weight: 900;
+    letter-spacing: 0.03em; white-space: nowrap;
+  }}
+  .pm-a {{ background: #F5E628; color: #0A0A0A; }}
+  .pm-b {{ background: #C8102E; color: #FFFFFF; }}
+  .poll-q {{
+    font-size: 46px; line-height: 1.18; font-weight: 900; color: #F5E628;
+    text-wrap: balance;
+  }}
+  .poll-grid {{
+    display: grid; grid-template-columns: 1fr 1fr; gap: 18px; width: 100%;
+  }}
+  .poll-btn {{
+    padding: 28px 18px; border-radius: 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    font-weight: 900; text-align: center;
+  }}
+  .poll-btn .key {{
+    width: 48px; height: 48px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Montserrat', sans-serif; font-size: 26px; font-weight: 900;
+  }}
+  .poll-btn .lbl {{ font-size: 30px; line-height: 1.18; }}
+  .btn-a {{ background: #F5E628; color: #0A0A0A; }}
+  .btn-a .key {{ background: #0A0A0A; color: #F5E628; }}
+  .btn-b {{ background: #C8102E; color: #FFFFFF; }}
+  .btn-b .key {{ background: #FFFFFF; color: #C8102E; }}
+  .engage-row {{
+    display: flex; align-items: center; justify-content: center; gap: 22px; flex-wrap: wrap;
+    font-size: 24px; font-weight: 800; color: rgba(255,255,255,0.88);
+    padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.16); width: 100%;
   }}
 </style>
 </head>
@@ -302,6 +347,13 @@ def _render_html_beat_frames(
     cta_raw = str(brief.get("debate_cta") or ("Send This To Your Group Chat 💀" if language == "en" else "अपने दोस्त को भेजो और राय बताओ 🔥")).strip()
     cta_esc = html.escape(cta_raw)
 
+    poll_q = html.escape(str(brief.get("poll_question") or ("आपकी राय क्या है?" if language == "hi" else "What's Your Take?")).strip())
+    poll_a = html.escape(str(brief.get("poll_option_a") or ("सहमत 👍" if language == "hi" else "AGREE 👍")).strip())
+    poll_b = html.escape(str(brief.get("poll_option_b") or ("असहमत ❌" if language == "hi" else "DISAGREE ❌")).strip())
+    vote_hint = html.escape("वोट करो: A या B 👇" if language == "hi" else "VOTE A OR B 👇")
+    comment_hint = html.escape("💬 कमेंट में \"A\" या \"B\" लिखो 👇" if language == "hi" else "💬 Comment \"A\" or \"B\" Below 👇")
+    save_share_cue = html.escape("🔖 सेव करो  •  ↗️ दोस्त को भेजो" if language == "hi" else "🔖 Save This  •  ↗️ Send To Group Chat")
+
     second_img = photo2_uri if (photo2_uri and photo2_uri != photo_uri) else photo_uri
     decoded_img = _decode_image(photo_uri=photo_uri, photo_path=photo_path)
     fx, fy = _compute_subject_focal_point(decoded_img) if decoded_img is not None else (0.50, 0.25)
@@ -313,20 +365,22 @@ def _render_html_beat_frames(
       {f'<img src="{photo_uri}" style="{pos_css}" />' if photo_uri else ''}
     </div>"""
 
-    # Stationary UI Overlay (always visible at frame 0.0s — zero intro delay!)
+    # Stationary UI Overlay (always visible at frame 0.0s — zero intro delay + interactive teaser!)
     b1_ui_body = f"""
+    <div class="poll-tag">{vote_hint}</div>
     <div class="hook-zone">
       <div class="hook-pill">{kicker}</div>
       <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
     </div>
     <div class="wm-strip">— {brand_upper} —</div>
     <div class="bot-zone">
-      <div class="payoff-text" style="font-size:31px;color:rgba(255,255,255,0.88);">{bot_html}</div>
+      <div class="payoff-text" style="font-size:31px;color:rgba(255,255,255,0.90);">{bot_html}</div>
       <div class="brand-foot">{follow_cue}</div>
     </div>"""
 
-    # Beat 2: Second angle / photo + payoff context
+    # Beat 2: Second angle / photo + payoff context + mini interactive poll preview
     b2_body = f"""
+    <div class="poll-tag">{vote_hint}</div>
     <div class="hook-zone">
       <div class="hook-pill" style="background:#F5E628;color:#0A0A0A;">{kicker}</div>
       <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
@@ -336,21 +390,30 @@ def _render_html_beat_frames(
     </div>
     <div class="wm-strip">— {brand_upper} —</div>
     <div class="bot-zone">
-      <div class="payoff-text">{bot_html}</div>
-      <div class="brand-foot">{follow_cue}</div>
+      <div class="payoff-text" style="font-size:32px;">{bot_html}</div>
+      <div class="poll-mini">
+        <span class="pm-pill pm-a">A: {poll_a}</span>
+        <span style="font-weight:900;font-size:22px;color:#FFFFFF;">VS</span>
+        <span class="pm-pill pm-b">B: {poll_b}</span>
+      </div>
     </div>"""
 
-    # Beat 3: Punchline + Debate / DM-Share CTA card on pure black
+    # Beat 3: Full Interactive Vote A vs B Poll + Save/DM-Share Card on pure black
     b3_body = f"""
     <div class="hook-zone">
       <div class="hook-pill">{kicker}</div>
       <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
     </div>
-    <div class="media-stage" style="background:#000000;border:none;padding:0 18px;">
+    <div class="media-stage" style="background:#000000;border:none;padding:0 12px;">
       <div class="cta-card">
-        <div class="payoff-text" style="font-size:40px;line-height:1.30;">{bot_html or hook_html}</div>
-        <div class="cta-pill">💬 {cta_esc}</div>
-        <div class="brand-foot" style="font-size:24px;color:#F5E628;">— {brand_upper} —</div>
+        <div class="poll-q">{poll_q}</div>
+        <div class="poll-grid">
+          <div class="poll-btn btn-a"><span class="key">A</span><span class="lbl">{poll_a}</span></div>
+          <div class="poll-btn btn-b"><span class="key">B</span><span class="lbl">{poll_b}</span></div>
+        </div>
+        <div class="cta-pill">{comment_hint}</div>
+        <div class="engage-row"><span>{save_share_cue}</span></div>
+        <div class="brand-foot" style="font-size:22px;color:#F5E628;">— {brand_upper} —</div>
       </div>
     </div>
     <div class="bot-zone">

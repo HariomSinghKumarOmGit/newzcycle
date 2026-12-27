@@ -251,6 +251,9 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
         '  "quote_author": "Key speaker or source name",\n'
         '  "quote_handle": "@handle • short role in target language",\n'
         '  "debate_cta": "Short binary debate or share-with-friend prompt under 10 words",\n'
+        '  "poll_question": "Ultra-short 4-8 word interactive poll question for Reels & carousel end slide",\n'
+        '  "poll_option_a": "Short 1-3 word choice A + 1 emoji (e.g. HIT 🔥 or YES 👍)",\n'
+        '  "poll_option_b": "Short 1-3 word choice B + 1 emoji (e.g. OVERHYPED 💀 or NO ❌)",\n'
         '  "caption": "Short punchy 2-3 sentence caption + debate/DM-share CTA + 5 relevant hashtags",\n'
         '  "image_search_keywords": ["3-5 word English search query naming key person/movie/place for real photo", "alternative 3-5 word English query for second distinct photo"],\n'
         '  "character_prompt": "1-sentence English visual prompt"\n'
@@ -905,6 +908,51 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
         "quote_author": quote_author,
         "quote_handle": quote_handle,
         "debate_cta": debate_cta,
+        "poll_question": (
+            {
+                "masala": "ये Hit है या Overhyped?",
+                "drama": "गलती असल में किसकी थी?",
+                "sports": "कौन जीतेगा आज का मुकाबला?",
+                "politics": "ये फैसला सही है या सिर्फ ड्रामा?",
+                "finance": "इससे जेब को फायदा होगा या नुकसान?",
+                "global": "क्या ये दुनिया के लिए बड़ा खतरा है?",
+                "breaking": "आप इस खबर से कितना सहमत हो?",
+                "viral": "ये क्रेज़ी था या ओवररिएक्शन?",
+            }.get(pillar, "आपकी राय क्या है?")
+            if language == "hi"
+            else {
+                "masala": "Hit Or Total Overhype?",
+                "drama": "Who Was Actually Wrong Here?",
+                "sports": "Clutch Move Or Lucky Escape?",
+                "politics": "Fair Move Or Pure Drama?",
+                "finance": "Smart Move Or Hidden Cost?",
+                "global": "Major Shift Or Just Noise?",
+                "breaking": "Is This The Right Call?",
+                "viral": "Genius Or Way Too Much?",
+            }.get(pillar, "What's Your Take?")
+        ),
+        "poll_option_a": (
+            {
+                "masala": "HIT 🔥", "drama": "सही किया 👀", "sports": "टीम इंडिया 🇮🇳",
+                "politics": "सही कदम 👍", "finance": "फायदा 💰", "global": "बड़ा खतरा 🚨",
+            }.get(pillar, "सहमत 👍")
+            if language == "hi"
+            else {
+                "masala": "HIT 🔥", "drama": "JUSTIFIED 👀", "sports": "CLUTCH 🔥",
+                "politics": "FAIR MOVE 👍", "finance": "SMART 💰", "global": "BIG SHIFT 🚨",
+            }.get(pillar, "AGREE 👍")
+        ),
+        "poll_option_b": (
+            {
+                "masala": "OVERHYPED 💀", "drama": "गलत था ❌", "sports": "किस्मत से 😅",
+                "politics": "सिर्फ ड्रामा 🎭", "finance": "नुकसान 📉", "global": "सिर्फ शोर 🤷",
+            }.get(pillar, "असहमत ❌")
+            if language == "hi"
+            else {
+                "masala": "OVERHYPED 💀", "drama": "WRONG ❌", "sports": "LUCKY 😅",
+                "politics": "PURE DRAMA 🎭", "finance": "COSTLY 📉", "global": "JUST NOISE 🤷",
+            }.get(pillar, "DISAGREE ❌")
+        ),
         "caption": caption,
         "image_search_keywords": [extract_search_keywords(clean, max_words=5)],
         "character_prompt": char_prompt,
