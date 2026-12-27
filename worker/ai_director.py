@@ -1457,10 +1457,10 @@ def resolve_distinct_images(
         )
         _try_candidates(web_urls, chosen, limit=target)
 
-    # 3. For Morning broadsheet's companion column, optionally resolve a distinct photo for the second story
-    if prefer_companion_for_second and len(chosen) >= 1 and brief.get("second_image_url"):
+    # 3. For Morning broadsheet's companion column, strictly resolve a photo belonging to the second story
+    if prefer_companion_for_second and len(chosen) >= 1:
         comp_chosen: list[dict[str, str]] = []
-        comp_urls = [str(brief.get("second_image_url") or "")]
+        comp_urls = [str(brief.get("second_image_url") or "")] if brief.get("second_image_url") else []
         comp_title = str(brief.get("second_story_title") or brief.get("second_headline") or "")
         for u in comp_urls:
             uk = _image_url_key(u)
@@ -1471,7 +1471,7 @@ def resolve_distinct_images(
                 comp_chosen.append(dl)
                 break
         if not comp_chosen and comp_title:
-            for u in search_web_images(comp_title, max_images=6, language=language):
+            for u in search_web_images(comp_title, max_images=8, language=language):
                 uk = _image_url_key(u)
                 if not uk or any(uk == fp.get("url_key") for fp in [*blocked_fps, chosen[0]]):
                     continue
@@ -1484,6 +1484,9 @@ def resolve_distinct_images(
                 chosen[1] = comp_chosen[0]
             else:
                 chosen.append(comp_chosen[0])
+        elif len(chosen) >= 2:
+            # Never masquerade the lead story's 2nd photo as the companion story's photo
+            chosen = chosen[:1]
 
     if resolved_meta is not None:
         for item in chosen:

@@ -223,7 +223,7 @@ def _build_twitter_reel_overlay_html(
         # compact floating Tweet Card above the main action, and footer 20px above the clip bottom.
         fg_x = int(round((CANVAS_W - slot_w) / 2 / 2) * 2)
         fg_y = int(round((CANVAS_H - slot_h) / 2 / 2) * 2)
-        bottom_margin = fg_y + 20  # 20px above the bottom edge of the 95% video frame
+        bottom_margin = 290  # Keep footer clear of Instagram Reels caption/buttons safe zone
 
         css = f"""
           * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -293,6 +293,11 @@ def _build_twitter_reel_overlay_html(
             display: flex;
             flex-direction: column;
             align-items: flex-end;
+            background: rgba(10, 10, 14, 0.84);
+            padding: 8px 16px 10px;
+            border-radius: 12px;
+            border: 1.5px solid rgba(255, 255, 255, 0.22);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
           }}
           .btop {{
             display: flex;
@@ -942,6 +947,9 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                 handle_m = re.search(r"x\.com/([A-Za-z0-9_]+)/status/", x_link)
                 handle = handle_m.group(1) if handle_m else "X"
                 clean_title = _clean_tweet_headline(title, max_chars=135)
+                # Keep Hindi Devanagari tweets out of the English channel
+                if language == "en" and re.search(r"[\u0900-\u097F]", clean_title):
+                    continue
                 sid = "tw_" + hashlib.sha1(x_link.encode("utf-8")).hexdigest()[:14]
                 candidates.append({
                     "story_id": sid,

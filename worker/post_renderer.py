@@ -333,16 +333,16 @@ def _build_tweet_news(ctx: dict[str, Any]) -> str:
     b_bot = _esc(" ".join(brand_words[1:]) if len(brand_words) > 1 else "NEWS")
 
     css = f"""
-      body {{ background:#E8E8EC; font-family:'Inter','Noto Sans Devanagari',sans-serif; }}
-      .bg {{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center 22%; filter:grayscale(100%) contrast(1.04) brightness(1.04); }}
-      .fade {{ position:absolute; inset:0; background:linear-gradient(180deg, rgba(244,244,247,0.16) 0%, rgba(238,238,242,0.58) 45%, rgba(232,232,236,0.92) 72%, rgba(228,228,233,0.98) 100%); }}
+      body {{ background:#111114; font-family:'Inter','Noto Sans Devanagari',sans-serif; }}
+      .bg {{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:center 15%; filter:grayscale(100%) contrast(1.12) brightness(0.92); }}
+      .fade {{ position:absolute; inset:0; background:linear-gradient(180deg, rgba(16,16,20,0.08) 0%, rgba(16,16,20,0.18) 42%, rgba(16,16,20,0.72) 72%, rgba(12,12,16,0.92) 100%); }}
       .safe {{ position:absolute; top:{top_p}px; bottom:{bot_p}px; left:{side_p}px; right:{side_p}px; display:flex; flex-direction:column; justify-content:space-between; }}
-      .bmark {{ align-self:flex-end; }}
-      .bsm {{ font-size:{int(22*font_scale)}px; font-weight:700; letter-spacing:0.14em; color:#18181B; }}
-      .bbg {{ font-family:'Playfair Display',serif; font-size:{int(54*font_scale)}px; font-weight:800; line-height:0.98; color:#111111; border-bottom:5px solid #B01C1C; padding-bottom:6px; }}
-      .card {{ background:rgba(255,255,255,0.95); padding:{int(56*font_scale)}px {int(50*font_scale)}px {int(48*font_scale)}px; border-radius:12px; box-shadow:0 24px 64px rgba(0,0,0,0.10); position:relative; }}
-      .cbar {{ position:absolute; top:0; right:0; width:44%; height:10px; background:#B01C1C; border-top-right-radius:12px; }}
-      .qtxt {{ font-size:{int((41 if is_hi else 44)*font_scale)}px; font-weight:500; line-height:{"1.48" if is_hi else "1.40"}; color:#18181B; margin-bottom:34px; }}
+      .bmark {{ align-self:flex-end; background:rgba(255,255,255,0.92); padding:10px 18px 12px; border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,0.28); }}
+      .bsm {{ font-size:{int(20*font_scale)}px; font-weight:800; letter-spacing:0.16em; color:#18181B; }}
+      .bbg {{ font-family:'Playfair Display',serif; font-size:{int(50*font_scale)}px; font-weight:800; line-height:0.98; color:#111111; border-bottom:5px solid #B01C1C; padding-bottom:4px; }}
+      .card {{ background:rgba(255,255,255,0.97); padding:{int(56*font_scale)}px {int(50*font_scale)}px {int(48*font_scale)}px; border-radius:16px; box-shadow:0 28px 72px rgba(0,0,0,0.42); position:relative; }}
+      .cbar {{ position:absolute; top:0; right:0; width:44%; height:10px; background:#B01C1C; border-top-right-radius:16px; }}
+      .qtxt {{ font-size:{int((41 if is_hi else 44)*font_scale)}px; font-weight:600; line-height:{"1.48" if is_hi else "1.40"}; color:#111114; margin-bottom:34px; }}
       .arow {{ display:flex; align-items:baseline; gap:18px; flex-wrap:wrap; }}
       .aname {{ font-family:'Oswald','Noto Sans Devanagari',sans-serif; font-size:{int(36*font_scale)}px; font-weight:700; letter-spacing:0.03em; text-transform:uppercase; color:#B01C1C; }}
       .ahandle {{ font-size:{int(27*font_scale)}px; font-weight:500; color:#52525B; }}
@@ -466,15 +466,17 @@ def _build_viral_tabloid(ctx: dict[str, Any]) -> str:
       }}
       .rh {{ color:#C8102E; }}
       .media-stage {{
-        position:relative; flex:1; width:100%; overflow:hidden; background:#111111;
+        position:relative; flex:1; width:100%; overflow:hidden; background:#0A0A0D;
+        display:flex; align-items:center; justify-content:center;
       }}
       .media-stage img {{
-        width:100%; height:100%; object-fit:cover; object-position:center 20%;
-        filter:contrast(1.06) saturate(1.06);
+        width:100%; height:100%; object-fit:contain; object-position:center center;
+        filter:contrast(1.05) saturate(1.06);
       }}
       .media-scrim {{
         position:absolute; inset:0;
-        background:linear-gradient(180deg, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0) 60%, rgba(10,10,10,0.72) 100%);
+        background:linear-gradient(180deg, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.0) 76%, rgba(10,10,10,0.68) 100%);
+        pointer-events:none;
       }}
       .topic-tag {{
         position:absolute; left:{int(30*fs)}px; bottom:{int(24*fs)}px;
@@ -589,19 +591,23 @@ def _build_viral_vs_split(ctx: dict[str, Any]) -> str:
       }}
       .rh {{ color:#C8102E; }}
       .split-stage {{
-        position:relative; flex:1; display:grid; grid-template-columns:1fr 1fr; gap:6px;
-        background:#000000; overflow:hidden;
+        position:relative; flex:1; display:grid; grid-template-rows:1fr 1fr; gap:8px;
+        background:#000000; overflow:hidden; padding:6px 0;
       }}
-      .half {{ position:relative; overflow:hidden; background:#141414; }}
-      .half img {{ width:100%; height:100%; object-fit:cover; object-position:center 22%; filter:contrast(1.06) saturate(1.08); }}
+      .half {{
+        position:relative; overflow:hidden; background:#0A0A0D;
+        display:flex; align-items:center; justify-content:center;
+      }}
+      .half img {{ width:100%; height:100%; object-fit:contain; object-position:center center; filter:contrast(1.05) saturate(1.06); }}
       .hscrim {{
         position:absolute; inset:0;
-        background:linear-gradient(180deg, rgba(0,0,0,0.04) 0%, rgba(0,0,0,0.10) 48%, rgba(0,0,0,0.88) 100%);
+        background:linear-gradient(90deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.18) 38%, rgba(0,0,0,0.0) 72%);
+        pointer-events:none;
       }}
       .hmeta {{
-        position:absolute; left:0; right:0; bottom:{int(30*fs)}px;
-        display:flex; flex-direction:column; align-items:center; text-align:center; gap:{int(10*fs)}px;
-        padding:0 {int(16*fs)}px; z-index:3;
+        position:absolute; left:{int(28*fs)}px; bottom:{int(24*fs)}px;
+        display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:{int(8*fs)}px;
+        padding:0; z-index:3;
       }}
       .pill-red {{
         display:inline-block; background:#B81123; color:#FFFFFF;
@@ -613,15 +619,15 @@ def _build_viral_vs_split(ctx: dict[str, Any]) -> str:
       .stat-yellow {{
         font-family:'Montserrat','Noto Sans Devanagari',sans-serif;
         font-size:{int(42*fs)}px; font-weight:900; color:#F5E628;
-        text-shadow:0 4px 18px rgba(0,0,0,0.85); line-height:1.05;
+        text-shadow:0 4px 18px rgba(0,0,0,0.9); line-height:1.05;
       }}
       .vs-badge {{
         position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-        width:{int(76*fs)}px; height:{int(76*fs)}px; border-radius:50%;
+        width:{int(78*fs)}px; height:{int(78*fs)}px; border-radius:50%;
         background:#F5E628; color:#0A0A0A; border:5px solid #0A0A0A;
         display:flex; align-items:center; justify-content:center;
         font-family:'Oswald',sans-serif; font-size:{int(30*fs)}px; font-weight:700;
-        box-shadow:0 10px 28px rgba(0,0,0,0.55); z-index:5;
+        box-shadow:0 10px 28px rgba(0,0,0,0.65); z-index:5;
       }}
       .bot-bar {{
         background:#0A0A0A; color:#FFFFFF;
