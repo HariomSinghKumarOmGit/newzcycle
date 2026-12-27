@@ -80,8 +80,11 @@ def _select_auto_template(
     now_local: datetime,
     cfg: Settings,
     state: dict[str, Any],
+    story: dict[str, Any] | None = None,
+    brief: dict[str, Any] | None = None,
+    has_two_photos: bool = False,
 ) -> str:
-    """Morning template once per day at 7 AM (with 8 AM catch-up if 7 AM missed); all other posts use regular_news."""
+    """Morning broadsheet at 7 AM; @thedearcrush-style viral cards for masala/drama; dark spotlight for hard news."""
     today_str = now_local.strftime("%Y-%m-%d")
     last_morning = state.get("last_morning_date") or {}
     if (
@@ -90,7 +93,11 @@ def _select_auto_template(
         and last_morning.get(lang) != today_str
     ):
         return "morning_zennews"
-    return "regular_news"
+    if brief and brief.get("is_comparison") and has_two_photos:
+        return "viral_vs_split"
+    if story and story.get("topic_bucket") == "masala":
+        return "viral_tabloid"
+    return "breaking_spotlight"
 
 
 def _is_ig_fatal_error(exc: Exception) -> bool:
@@ -453,6 +460,18 @@ def _build_region_targets(limit: int, lang: str, state: dict[str, Any]) -> list[
     return ["global" if i % 2 == 0 else "india" for i in range(limit)]
 
 
+_BUCKET_PATTERN = ("masala", "masala", "news", "masala", "news")
+
+
+def _build_bucket_targets(limit: int, lang: str, state: dict[str, Any]) -> list[str]:
+    """Rolling 60% masala/viral/drama + 40% big breaking news sequence per language."""
+    cursors = state.setdefault("bucket_cursor", {})
+    start = int(cursors.get(lang, 0) or 0)
+    targets = [_BUCKET_PATTERN[(start + i) % len(_BUCKET_PATTERN)] for i in range(limit)]
+    cursors[lang] = (start + limit) % len(_BUCKET_PATTERN)
+    return targets
+
+
 def _merge_used_images(
     lang: str,
     state: dict[str, Any],
@@ -624,6 +643,7 @@ def _execute_cycle_languages(
                 seen_titles.extend(store.get_recent_post_titles(lang, limit=120))
 
             target_regions = _build_region_targets(limit, lang, state)
+            target_buckets = _build_bucket_targets(limit, lang, state)
             attempted_ids: set[str] = set()
             picked_ids: set[str] = set()
             picked = 0
@@ -631,6 +651,7 @@ def _execute_cycle_languages(
             ig_blocked = False
 
             for slot_idx, target_region in enumerate(target_regions):
+                target_bucket = target_buckets[slot_idx]
                 if ig_blocked:
                     break
                 if remaining_slots is not None and remaining_slots["reel"] == 0 and remaining_slots["post"] == 0:
@@ -638,7 +659,7 @@ def _execute_cycle_languages(
                 # Track formats chosen in this cycle so Posts & Reels get distinct stories
                 if slot_idx == 0:
                     cycle_formats: list[str] = []
-                # Partition eligible stories into target region first, fallback region second
+                # Partition eligible stories: match 60/40 topic bucket first (and region for 'news'), fallback second
                 preferred_pool: list[tuple[int, dict[str, Any]]] = []
                 fallback_pool: list[tuple[int, dict[str, Any]]] = []
                 for idx, st in enumerate(stories):
@@ -691,7 +712,10 @@ def _execute_cycle_languages(
                             )
                             skipped += 1
                             continue
-                    if st.get("region") == target_region:
+                    st_bucket = str(st.get("topic_bucket") or "news")
+                    if st_bucket == target_bucket and (target_bucket == "masala" or st.get("region") == target_region):
+                        preferred_pool.append((idx, st))
+                    elif st_bucket == target_bucket:
                         preferred_pool.append((idx, st))
                     else:
                         fallback_pool.append((idx, st))
@@ -733,7 +757,7 @@ def _execute_cycle_languages(
                         tpl_override = (
                             template_mode
                             if template_mode in TEMPLATES
-                            else _select_auto_template(picked, lang, now_local, cfg, state)
+                            else _select_auto_template(picked, lang, now_local, cfg, state, story=story)
                         )
                         is_carousel = carousel or template_mode in (
                             "carousel",
@@ -774,7 +798,7 @@ def _execute_cycle_languages(
                                 assigned_format = "reel" if cycle_formats.count("reel") <= cycle_formats.count("post") else "post"
 
                         needs_two_photos = (assigned_format in ("post", "carousel")) and (
-                            is_carousel or tpl_override in ("morning_zennews", "regular_news")
+                            is_carousel or tpl_override in ("morning_zennews", "regular_news", "viral_vs_split")
                         )
 
                         shayari_idx = int(state.get("shayari_index", 0))
@@ -815,6 +839,17 @@ def _execute_cycle_languages(
                         if not news_photo_uri:
                             log.warning("[%s] Skipping %s (%s): no real non-repeated photo found", lang, sid, story_title[:55])
                             continue
+                        if template_mode not in TEMPLATES:
+                            tpl_override = _select_auto_template(
+                                picked,
+                                lang,
+                                now_local,
+                                cfg,
+                                state,
+                                story=story,
+                                brief=brief,
+                                has_two_photos=bool(second_photo_uri),
+                            )
                         if needs_two_photos and not second_photo_uri and slot_attempts < 4 and len(ordered_candidates) > slot_attempts:
                             log.info("[%s] Retrying next story for %s: only 1 distinct real photo found for %s", lang, target_region, sid)
                             continue
@@ -833,14 +868,11 @@ def _execute_cycle_languages(
                             c_style = carousel_style
 
                         if assigned_format == "reel":
-                            # Reel-specific caption & 12s multi-beat animated video (no duplicate static post)
-                            reel_hook = f"🎬 {brief['headline_top']} {brief['headline_highlight']}".strip()
-                            if lang == "hi":
-                                reel_cta_line = "📲 पूरी खबर के लिए रील देखें और शेयर करें"
-                            else:
-                                reel_cta_line = "📲 Watch till the end & share your take below"
-                            if reel_cta_line not in str(brief.get("caption") or ""):
-                                brief["caption"] = f"{reel_hook}\n\n{brief.get('subheadline', '')}\n\n{reel_cta_line}\n\n{brief['caption']}".strip()
+                            # Keep clean, non-duplicated Reel caption (avoid duplicating headline/summary twice!)
+                            reel_hook = str(brief.get("reel_hook_line") or "").strip()
+                            existing_cap = str(brief.get("caption") or "").strip()
+                            if reel_hook and reel_hook[:28].lower() not in existing_cap.lower():
+                                brief["caption"] = f"🎬 {reel_hook}\n\n{existing_cap}".strip()
 
                             render_out = {
                                 "template": f"reel_{tpl_override}",
@@ -854,6 +886,7 @@ def _execute_cycle_languages(
                                 brief=brief,
                                 photo_path=None,
                                 photo_uri=news_photo_uri,
+                                photo2_uri=second_photo_uri,
                                 renderer=renderer,
                                 music_dir=cfg.music_dir,
                                 category=str(intel_meta.get("category") or story.get("category") or "national_news"),

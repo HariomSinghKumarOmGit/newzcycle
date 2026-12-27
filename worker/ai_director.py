@@ -1,9 +1,12 @@
 """Top-tier Free-Tier AI Copywriter, Art Director, and Character Generator.
 
-Text AI priority (all free-tier compatible):
-  1. Google Gemini API Free Tier (gemini-3.8-flash / gemini-3.5-flash-lite)
-  2. Groq Free Tier (llama-3.3-70b-versatile)
-  3. Zero-API Deterministic Editorial Formatter (guaranteed fallback)
+Text AI priority (all free-tier / zero-key compatible):
+  1. Google Gemini API Free Tier (gemini-3.8-flash / Flash-Lite)
+  2. Groq Free Tier (openai/gpt-oss-120b — llama-3.3-70b-versatile retired Aug 2026)
+  3. OpenRouter Free Tier (openrouter/free)
+  4. Pollinations.ai Text API (100% free, zero-key cloud endpoint)
+  5. Local Ollama (http://127.0.0.1:11434, if running with model pulled)
+  6. Zero-API Deterministic Editorial Formatter (guaranteed fallback)
 
 Character / Visual AI priority (all free-tier compatible):
   1. Gemini Image API (if paid GEMINI_IMAGE_MODEL explicitly configured)
@@ -54,6 +57,26 @@ def _is_transient_gemini_overload(exc: Exception) -> bool:
     return any(tok in msg for tok in ("503", "429", "service_unavailable", "unavailable", "resource_exhausted", "too many requests"))
 
 PILLAR_KEYWORDS = {
+    "masala": (
+        "bollywood", "shah rukh", "srk", "salman", "deepika", "alia", "ranbir", "prabhas",
+        "box office", "teaser", "trailer", "first look", "movie", "film", "actor", "actress",
+        "ott", "netflix", "hotstar", "jiohotstar", "marvel", "avengers", "wedding", "breakup",
+        "divorce", "comeback", "reunion", "cameo", "song", "concert",
+        "बॉलीवुड", "शाहरुख", "सलमान", "दीपिका", "आलिया", "रणबीर", "बॉक्स ऑफिस",
+        "टीज़र", "ट्रेलर", "फर्स्ट लुक", "फिल्म", "फ़िल्म", "मूवी", "शादी", "तलाक", "ब्रेकअप",
+    ),
+    "drama": (
+        "bigg boss", "samay raina", "elvish", "munawar", "scout", "influencer", "youtuber",
+        "streamer", "roast", "trolled", "troll", "meme", "beef", "feud", "unfollow", "leaked",
+        "controversy", "breaks silence", "slams", "clapback", "netizens", "drama", "gossip",
+        "बिग बॉस", "एल्विश", "समय रैना", "मुनव्वर", "ट्रोल", "मीम", "ड्रामा", "गॉसिप",
+        "कंट्रोवर्सी", "चुप्पी", "भड़के", "हंगामा", "विवाद",
+    ),
+    "sports": (
+        "virat", "kohli", "rohit sharma", "dhoni", "hardik", "ipl", "bcci", "cricket",
+        "t20", "odi", "world cup", "mandhana", "wicket", "century", "match",
+        "विराट", "कोहली", "रोहित", "धोनी", "आईपीएल", "क्रिकेट", "स्मृति", "शतक",
+    ),
     "finance": (
         "tax", "gst", "rbi", "upi", "bank", "market", "stock", "nifty", "sensex",
         "petrol", "diesel", "gold", "silver", "salary", "pension", "rupee", "crore",
@@ -81,6 +104,33 @@ PILLAR_KEYWORDS = {
 }
 
 PILLAR_THEMES = {
+    "masala": {
+        "accent": "#F5E628",
+        "highlight": "#C8102E",
+        "glow": "rgba(245, 230, 40, 0.42)",
+        "bg1": "#080808",
+        "bg2": "#1F1A06",
+        "kicker_en": "BOLLYWOOD • MASALA",
+        "kicker_hi": "बॉलीवुड • मसाला",
+    },
+    "drama": {
+        "accent": "#F5E628",
+        "highlight": "#EF4444",
+        "glow": "rgba(239, 68, 68, 0.45)",
+        "bg1": "#090707",
+        "bg2": "#240B0E",
+        "kicker_en": "DRAMA • VIRAL BUZZ",
+        "kicker_hi": "ड्रामा • वायरल बज़",
+    },
+    "sports": {
+        "accent": "#F5E628",
+        "highlight": "#10B981",
+        "glow": "rgba(16, 185, 129, 0.38)",
+        "bg1": "#070B09",
+        "bg2": "#082419",
+        "kicker_en": "CRICKET • DRAMA",
+        "kicker_hi": "क्रिकेट • बड़ा धमाका",
+    },
     "politics": {
         "accent": "#E11D48",
         "highlight": "#FACC15",
@@ -118,9 +168,9 @@ PILLAR_THEMES = {
         "kicker_hi": "बड़ी खबर • अभी-अभी",
     },
     "viral": {
-        "accent": "#F59E0B",
-        "highlight": "#38BDF8",
-        "glow": "rgba(245, 158, 11, 0.40)",
+        "accent": "#F5E628",
+        "highlight": "#C8102E",
+        "glow": "rgba(245, 230, 40, 0.42)",
         "bg1": "#090A0F",
         "bg2": "#201708",
         "kicker_en": "TRENDING • VIRAL",
@@ -132,6 +182,11 @@ PILLAR_THEMES = {
 def detect_pillar(story: dict[str, Any]) -> str:
     text = f"{story.get('title', '')} {story.get('summary', '')}".lower()
     scores = {p: sum(1 for kw in kws if kw in text) for p, kws in PILLAR_KEYWORDS.items()}
+    if story.get("topic_bucket") == "masala":
+        masala_best = max(("masala", "drama", "sports"), key=lambda k: scores.get(k, 0))
+        if scores.get(masala_best, 0) > 0:
+            return masala_best
+        return "viral"
     if story.get("region") == "global" and scores.get("global", 0) > 0:
         scores["global"] += 1
     best = max(scores, key=lambda k: scores[k])
@@ -148,56 +203,124 @@ def _strip_json_fences(raw: str) -> str:
 
 
 def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) -> str:
-    lang_name = "Hindi (Devanagari script only, natural punchy newsroom Hindi)" if language == "hi" else "English (crisp editorial Indian/Global news English)"
+    lang_name = (
+        "Conversational Hinglish-flavored dramatic Hindi (natural Devanagari Hindi with crisp pop-culture words when natural, like India's top viral pages)"
+        if language == "hi"
+        else "Punchy Title-Case Indian/Global tabloid English (like @thedearcrush, Pubity, Instant Bollywood & Filmygyan)"
+    )
     facts = story.get("multi_source_facts") or []
     facts_block = ("\nMulti-source reporting:\n- " + "\n- ".join(facts[:5])) if facts else ""
     return (
-        f"You are the Lead Visual Editor & Viral News Copywriter for '{brand_name}'.\n"
-        f"Convert this news story into an ultra-high-engagement Instagram 9:16 post, Carousel & Reel copy in {lang_name}.\n\n"
+        f"You are the Viral Headline & Meme-News Editor for '{brand_name}' (style: @thedearcrush meets Pubity).\n"
+        f"Rewrite this story into a scroll-stopping, high-CTR Instagram card & Reel in {lang_name}.\n"
+        "RULES:\n"
+        "- NEVER copy dry newspaper headlines verbatim; create a curiosity gap, drama, contrast, or relatable punch.\n"
+        "- NEVER invent numbers, box-office stats, or quotes that are not in the Title/Summary/Facts above (leave compare stats empty if unknown).\n"
+        "- NEVER cut off mid-sentence. Keep every headline complete and readable in 0.5 seconds on mute.\n"
+        "- End `card_headline` and `reel_hook_line` with EXACTLY ONE fitting emoji (💀 😭 🔥 😳 👀 🤯 ❤️).\n"
+        "- Pick 1-3 exact trigger words/names/numbers from `card_headline` for `highlight_words` (rendered crimson red on yellow).\n"
+        "- Pick 2-5 exact payoff words from `bottom_bar_text` for `bottom_highlight` (rendered bright yellow on black).\n"
+        "- If the story compares 2 movies/people/days/stats/years, set `is_comparison: true` and fill short pill labels & stats.\n"
+        "- Make captions short, punchy, scannable (NO duplicate headline/summary) and end with a binary debate or DM-share trigger.\n\n"
         f"Title: {story.get('title', '')}\n"
         f"Summary: {story.get('summary', '')}\n"
+        f"Bucket: {story.get('topic_bucket', 'news')}\n"
         f"Sources: {', '.join(story.get('sources', [])[:5])}\n"
         f"Tags: {', '.join(story.get('psychology_tags', []))}"
         f"{facts_block}\n\n"
         "Return ONLY valid JSON with these exact keys:\n"
         "{\n"
-        '  "pillar": "politics" | "finance" | "global" | "breaking" | "viral",\n'
-        '  "kicker": "2-3 word uppercase/punchy badge in target language",\n'
-        '  "headline_top": "3-5 impactful words (top title lines)",\n'
+        '  "pillar": "masala" | "drama" | "sports" | "politics" | "finance" | "global" | "breaking" | "viral",\n'
+        '  "kicker": "2-3 word punchy badge in target language",\n'
+        '  "card_headline": "10-18 word complete clickable Title-Case headline WITHOUT emoji",\n'
+        '  "card_emoji": "single emoji like 💀 or 🔥 or 😭 or 😳 or 👀",\n'
+        '  "highlight_words": ["1-3 exact words or short phrase appearing inside card_headline"],\n'
+        '  "bottom_bar_text": "14-24 word punchy explanation or twist for the black bottom bar",\n'
+        '  "bottom_highlight": "2-5 exact words appearing inside bottom_bar_text",\n'
+        '  "reel_hook_line": "6-12 word curiosity/reaction hook for top bar of black-framed Reel + 1 emoji",\n'
+        '  "is_comparison": true | false,\n'
+        '  "compare_left_label": "short pill label e.g. KING or DAY 1 or 2008",\n'
+        '  "compare_left_stat": "short stat e.g. ₹94.50 Crore or empty",\n'
+        '  "compare_right_label": "short pill label e.g. DOOMSDAY or DAY 2 or 2026",\n'
+        '  "compare_right_stat": "short stat e.g. ₹126.50 Crore or empty",\n'
+        '  "headline_top": "3-6 impactful words (top title lines)",\n'
         '  "headline_highlight": "2-4 punchy payoff words (highlighted accent)",\n'
         '  "subheadline": "1 crisp context sentence under 16 words in target language",\n'
         '  "bullets": ["3 to 4 crisp bullet takeaways under 12 words each in target language for carousel slides"],\n'
         '  "quote_text": "1 sharp verbatim or editorialized statement under 28 words for Tweet card",\n'
         '  "quote_author": "Key speaker or source name",\n'
         '  "quote_handle": "@handle • short role in target language",\n'
-        '  "debate_cta": "Short sharp comment question under 10 words in target language",\n'
-        '  "caption": "2-3 sentence engaging Instagram caption in target language + 5 relevant hashtags",\n'
-        '  "image_search_keywords": ["3-5 word English search query naming key person/place/topic for real news photo", "alternative 3-5 word English search query for second distinct photo"],\n'
-        '  "character_prompt": "Detailed 1-sentence English image prompt for a stylized editorial dark-studio foreground character or symbolic illustration matching this story (dramatic rim lighting, solid pitch black background #07090e, magazine illustration style, no text)"\n'
+        '  "debate_cta": "Short binary debate or share-with-friend prompt under 10 words",\n'
+        '  "caption": "Short punchy 2-3 sentence caption + debate/DM-share CTA + 5 relevant hashtags",\n'
+        '  "image_search_keywords": ["3-5 word English search query naming key person/movie/place for real photo", "alternative 3-5 word English query for second distinct photo"],\n'
+        '  "character_prompt": "1-sentence English visual prompt"\n'
         "}\n"
     )
+
+
+def _extract_interaction_text(data: dict[str, Any]) -> str:
+    """Extract final text from Gemini v1beta/interactions JSON response."""
+    if data.get("output_text"):
+        return str(data["output_text"])
+    chunks: list[str] = []
+    for step in data.get("steps") or []:
+        if step.get("type") == "model_output":
+            for part in step.get("content") or []:
+                if part.get("type") == "text" and part.get("text"):
+                    chunks.append(str(part["text"]))
+    return "".join(chunks)
+
+
+def _call_gemini_single_model(prompt: str, api_key: str, model: str) -> dict[str, Any] | None:
+    """Call Gemini Interactions API via google-genai SDK when installed, else pure REST."""
+    raw = ""
+    try:
+        from google import genai  # noqa: F401
+        client = _build_gemini_client(api_key, timeout_ms=30_000)
+        interaction = client.interactions.create(model=model, input=prompt)
+        raw = interaction.output_text or ""
+    except ImportError:
+        resp = requests.post(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            params={"key": api_key},
+            json={"model": model, "input": prompt},
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:220]}")
+        raw = _extract_interaction_text(resp.json())
+    parsed = json.loads(_strip_json_fences(raw))
+    if isinstance(parsed, dict) and (parsed.get("card_headline") or parsed.get("headline_top")):
+        parsed["_used_model"] = model
+        return parsed
+    return None
 
 
 def _call_gemini_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
     global _gemini_cooldown_until
     if not settings.gemini_api_key or time.monotonic() < _gemini_cooldown_until:
         return None
-    try:
-        client = _build_gemini_client(settings.gemini_api_key, timeout_ms=45_000)
-        interaction = client.interactions.create(
-            model=settings.gemini_text_model or "gemini-3.8-flash",
-            input=prompt,
-        )
-        raw = interaction.output_text or ""
-        parsed = json.loads(_strip_json_fences(raw))
-        if isinstance(parsed, dict) and parsed.get("headline_top"):
-            return parsed
-    except Exception as exc:
-        if _is_transient_gemini_overload(exc):
-            _gemini_cooldown_until = time.monotonic() + 120.0
-            log.warning("Gemini overloaded (503/429); cooling down 120s and falling back immediately: %s", exc)
-        else:
-            log.warning("Gemini copy call failed, falling back: %s", exc)
+    models_to_try: list[str] = []
+    for m in (settings.gemini_text_model or "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"):
+        if m and m not in models_to_try:
+            models_to_try.append(m)
+
+    last_exc: Exception | None = None
+    for model in models_to_try:
+        try:
+            res = _call_gemini_single_model(prompt, settings.gemini_api_key, model)
+            if res:
+                return res
+        except Exception as exc:
+            last_exc = exc
+            if _is_transient_gemini_overload(exc):
+                log.warning("Gemini model %s busy/limited (503/429); trying next model/provider.", model)
+                continue
+            log.warning("Gemini copy call failed on %s: %s", model, exc)
+            break
+
+    if last_exc and _is_transient_gemini_overload(last_exc):
+        _gemini_cooldown_until = time.monotonic() + 90.0
     return None
 
 
@@ -212,7 +335,7 @@ def _call_groq_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
                 "Content-Type": "application/json",
             },
             json={
-                "model": settings.groq_model or "llama-3.3-70b-versatile",
+                "model": settings.groq_model or "openai/gpt-oss-120b",
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.5,
                 "response_format": {"type": "json_object"},
@@ -224,20 +347,347 @@ def _call_groq_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
             parsed = json.loads(_strip_json_fences(content))
             if isinstance(parsed, dict) and parsed.get("headline_top"):
                 return parsed
+        else:
+            log.warning("Groq HTTP %s: %s", resp.status_code, resp.text[:180])
     except Exception as exc:
         log.warning("Groq copy call failed, falling back: %s", exc)
     return None
 
 
+def _call_openrouter_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
+    if not getattr(settings, "openrouter_api_key", ""):
+        return None
+    try:
+        resp = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.openrouter_api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://github.com/ignews-automator",
+                "X-Title": settings.brand_name or "ZENNEWS",
+            },
+            json={
+                "model": getattr(settings, "openrouter_model", "openrouter/free") or "openrouter/free",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.5,
+            },
+            timeout=25,
+        )
+        if resp.status_code == 200:
+            content = resp.json()["choices"][0]["message"]["content"]
+            parsed = json.loads(_strip_json_fences(content))
+            if isinstance(parsed, dict) and (parsed.get("card_headline") or parsed.get("headline_top")):
+                return parsed
+        else:
+            log.warning("OpenRouter HTTP %s: %s", resp.status_code, resp.text[:180])
+    except Exception as exc:
+        log.warning("OpenRouter copy call failed, falling back: %s", exc)
+    return None
+
+
+def _call_pollinations_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
+    if not getattr(settings, "pollinations_text_enabled", True):
+        return None
+    try:
+        resp = requests.post(
+            "https://text.pollinations.ai/",
+            json={
+                "messages": [{"role": "user", "content": prompt}],
+                "model": getattr(settings, "pollinations_text_model", "openai") or "openai",
+                "jsonMode": True,
+            },
+            timeout=30,
+            headers={"User-Agent": "IGnewsAutomator/1.0"},
+        )
+        if resp.status_code == 200 and resp.text:
+            parsed = json.loads(_strip_json_fences(resp.text))
+            if isinstance(parsed, dict) and (parsed.get("card_headline") or parsed.get("headline_top")):
+                return parsed
+        else:
+            log.warning("Pollinations text HTTP %s: %s", resp.status_code, (resp.text or "")[:180])
+    except Exception as exc:
+        log.warning("Pollinations text call failed, falling back: %s", exc)
+    return None
+
+
+def _call_ollama_copy(prompt: str, settings: Settings) -> dict[str, Any] | None:
+    base_url = getattr(settings, "ollama_base_url", "http://127.0.0.1:11434")
+    model = getattr(settings, "ollama_model", "qwen2.5:7b") or "qwen2.5:7b"
+    if not base_url:
+        return None
+    try:
+        resp = requests.post(
+            f"{base_url}/api/chat",
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "format": "json",
+                "stream": False,
+            },
+            timeout=35,
+        )
+        if resp.status_code == 200:
+            content = (resp.json().get("message") or {}).get("content") or ""
+            parsed = json.loads(_strip_json_fences(content))
+            if isinstance(parsed, dict) and (parsed.get("card_headline") or parsed.get("headline_top")):
+                return parsed
+    except Exception:
+        # Local Ollama not running or model not pulled is expected on cloud runners
+        pass
+    return None
+
+
 def _clean_headline_for_split(raw_title: str) -> str:
-    t = re.sub(r"^(?:LIVE|WATCH|Breaking News|Evening news wrap|India news Live Updates[^:]*):\s*", "", raw_title, flags=re.IGNORECASE)
     t = re.sub(
-        r"\s*[-|]\s*(?:Times of India|The Times of India|Indian Express|The Indian Express|NDTV|Aaj Tak|BBC.*|Hindustan Times|Live Hindustan|Amar Ujala|Dainik Jagran|News18|India TV(?:\s+Hindi)?|The Hindu|Mint|Business Standard|Moneycontrol|Decrypt|CoinDesk|Al Jazeera|Reuters|AP News).*$",
+        r"^(?:LIVE|WATCH|Breaking News|Evening news wrap|India news Live Updates[^:]*|Latest News|Trending in India):\s*",
+        "",
+        raw_title or "",
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        r"\s*(?:Photo|Video|PIC|WATCH|Pics)?\s*[-|–—]\s*(?:Times of India|The Times of India|Indian Express|The Indian Express|NDTV(?:\s+\w+)?|Aaj\s*Tak|BBC.*|Hindustan Times|Live Hindustan|Amar Ujala|Dainik Jagran|Jagran|News18(?:\s+\w+)?|India TV(?:\s+Hindi)?|The Hindu|Mint|Livemint|Business Standard|Moneycontrol|Decrypt|CoinDesk|Al Jazeera|Reuters|AP News|Bollywood Hungama|Filmfare|Pinkvilla|Koimoi|Cricinfo|ESPNcricinfo|India Today|Times Now|Navbharat\s*(?:Live|Times)|ABP\s*(?:Live|News)|Zee\s*News|TV9(?:\s+\w+)?|Republic(?:\s+\w+)?|Dainik Bhaskar|Oneindia|Filmibeat|ETimes|Zoom|Firstpost|DNA|WION|DW\.com|Economic Times|Free Press Journal|Mid-Day|Deccan Herald|Tribune|Telegraph|Sportskeeda|News24|NDTV Movies).*$",
         "",
         t,
         flags=re.IGNORECASE,
     )
+    t = re.sub(r"\s*\b(?:Photo|Video)\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*\[[^\]]{1,25}\]\s*$", "", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+_ACRONYMS_KEEP_UPPER = {
+    "SRK", "IPL", "PM", "CM", "MP", "BJP", "RSS", "AAP", "TMC", "OTT", "BCCI",
+    "RCB", "CSK", "MI", "KKR", "SRH", "DC", "RR", "PBKS", "GT", "LSG", "USA",
+    "US", "UK", "UAE", "UN", "RBI", "SEBI", "GST", "UPI", "AI", "ISRO", "FIFA",
+    "ICC", "T20", "T20I", "ODI", "WWE", "UFC", "CEO", "TV", "MC", "OP", "BB",
+    "ED", "CBI", "NIA", "WHO", "IMF", "NATO", "EU", "DNA", "FIR",
+}
+
+_MINOR_TITLE_WORDS = {"a", "an", "the", "to", "in", "on", "of", "for", "at", "by", "as", "and", "or"}
+
+_OUTLET_LEAK_RE = re.compile(
+    r"\b(?:Al Jazeera|DW\.com|Times of India|The Times of India|Indian Express|The Indian Express|"
+    r"Hindustan Times|Live Hindustan|Amar Ujala|Dainik Jagran|Dainik Bhaskar|Aaj\s*Tak|NDTV(?:\s+Movies)?|News18|"
+    r"Navbharat\s*(?:Live|Times)|ABP\s*(?:Live|News)|Zee\s*News|TV9(?:\s+Bharatvarsh)?|Sportskeeda|"
+    r"Bollywood Hungama|Pinkvilla|Koimoi|Filmfare|ESPNcricinfo|Cricinfo|Reuters|PTI|ANI|BBC(?:\s+News|\s+Hindi)?|India Today|ETimes|Firstpost)\b\s*[-:|–—]?\s*",
+    re.IGNORECASE,
+)
+
+_DANGLING_TAIL_WORDS = {
+    "a", "an", "the", "to", "in", "on", "at", "of", "for", "by", "with", "from",
+    "as", "is", "are", "was", "were", "and", "or", "but", "that", "this", "its",
+    "his", "her", "their", "into", "over", "after", "amid", "says", "said",
+    "के", "की", "का", "को", "में", "से", "पर", "ने", "और", "या", "है", "हैं", "एक",
+    "इस", "उस", "जो", "तो", "भी", "था", "थी", "थे",
+}
+
+
+def _to_smart_title_case(text: str) -> str:
+    """Convert English headline into crisp @thedearcrush Title Case while preserving acronyms & ₹ stats."""
+    words = (text or "").split()
+    out: list[str] = []
+    for idx, raw_w in enumerate(words):
+        lead = ""
+        trail = ""
+        m = re.match(r"^([‘'\"“(\[]*)(.*?)([’'\"”),.!?:;\]]*)$", raw_w)
+        if m:
+            lead, core, trail = m.groups()
+        else:
+            core = raw_w
+        if not core:
+            out.append(raw_w)
+            continue
+        up = core.upper()
+        if up in _ACRONYMS_KEEP_UPPER or (len(core) >= 2 and core.isupper() and core.isalpha() and len(core) <= 5):
+            # Keep genuine acronyms uppercase; turn shouted full words like 'BREAKS' -> 'Breaks'
+            if up in _ACRONYMS_KEEP_UPPER:
+                new_core = up
+            else:
+                new_core = core.capitalize()
+        elif "₹" in core or "$" in core or any(ch.isdigit() for ch in core):
+            new_core = core
+        elif core.isascii() and core.isalpha():
+            low = core.lower()
+            if idx == 0 or low not in _MINOR_TITLE_WORDS:
+                new_core = low.capitalize()
+            else:
+                new_core = low
+        else:
+            new_core = core
+        out.append(f"{lead}{new_core}{trail}")
+    return " ".join(out)
+
+
+def _smart_trim_complete(text: str, max_chars: int = 128) -> str:
+    """Trim only at natural word/clause boundaries and drop dangling tail words."""
+    s = re.sub(r"\s+", " ", text or "").strip()
+    if len(s) <= max_chars:
+        return s
+    # Prefer cutting cleanly at punctuation inside the window
+    window = s[:max_chars]
+    for sep in (". ", "। ", "! ", "? ", " — ", " – ", ": ", "; ", ", "):
+        pos = window.rfind(sep)
+        if pos >= int(max_chars * 0.58):
+            return window[:pos].rstrip(" ,;:-—–") + ("." if sep in (". ", "। ") else "")
+    cut = window.rsplit(" ", 1)[0].rstrip(" ,;:-—–")
+    parts = cut.split()
+    while len(parts) > 4 and parts[-1].strip("‘’'\"“”,.:;").lower() in _DANGLING_TAIL_WORDS:
+        parts.pop()
+    return " ".join(parts).rstrip(" ,;:-—–")
+
+
+def _clean_summary_text(raw: str) -> str:
+    cleaned = _OUTLET_LEAK_RE.sub("", raw or "")
+    cleaned = re.sub(r"\b(?:Read more|Watch video|Full story|Click here)\b.*$", "", cleaned, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _pick_viral_emoji(text: str, pillar: str) -> str:
+    low = (text or "").lower()
+    if re.search(r"\b(toilet|roast|troll|trolled|meme|funny|hilarious|bizarre|weird|comedy|hesitate)\b|मीम|ट्रोल", low):
+        return "💀"
+    if re.search(r"\b(dropped|failed|shock|shocking|twist|leaked|caught|exposed|banned|controversy|hurt|removed|protests?|backlash|warns?|strikes?)\b|बैन|हंगामा|विवाद|चौंकाने", low):
+        return "😳"
+    if re.search(r"\b(reunion|comeback|years later|years ago|crying|cried|emotional|wedding|love|nostalgia|tribute)\b|शादी|भावुक|साल बाद", low):
+        return "😭"
+    if re.search(r"\b(unfollow|beef|feud|slams|breaks silence|reacts|attacks|gossip|rumour|dating|breakup|divorce|salute|critics)\b|चुप्पी|भड़के|पलटवार|तलाक", low):
+        return "👀"
+    if re.search(r"\b(history|first time|record|silent film|secret|nobody|100%|crore|billion)\b|इतिहास|पहली बार|रिकॉर्ड", low):
+        return "🤯"
+    if pillar in ("masala", "sports", "breaking"):
+        return "🔥"
+    return "🔥" if pillar == "politics" else "👀"
+
+
+def _extract_highlight_words(card_headline: str, language: str) -> list[str]:
+    """Pick 1-2 short impactful phrases/words inside card_headline to render crimson-red."""
+    if not card_headline:
+        return []
+    highlights: list[str] = []
+    # 1. Currency / stat / big number phrase
+    m_num = re.search(r"(₹\s?\d+(?:\.\d+)?\s*(?:Crore|Cr|Lakh|Billion|Million|करोड़|लाख)?|\d+(?:\.\d+)?\s*(?:Crore|Cr|Lakh|Billion|Million|Years?|%|करोड़|लाख|साल|रन|विकेट))", card_headline, re.IGNORECASE)
+    if m_num:
+        highlights.append(m_num.group(1).strip())
+    # 2. High-emotion drama trigger phrase
+    triggers = (
+        r"\b(Breaks Silence|Dropped|Failed|Leaked|Exposed|Slams|Attacks|Removed|Banned|Shocking|"
+        r"Viral|Comeback|Reunion|Controversy|Protests|Backlash|Hurt|History|First Look|Teaser|Trailer|"
+        r"Box Office|Toilet|Crying|Trolled|Arrested|Verdict|Clash|Warns|Warning|Strikes|Massive)\b"
+    ) if language == "en" else r"(विवादित सीन|चुप्पी तोड़ी|तोड़ी चुप्पी|इतिहास रचने|बड़ा फैसला|बॉक्स ऑफिस|वायरल वीडियो|वायरल|विवाद|ट्रोल|ब्रेकिंग|बैन|हंगामा|गिरफ्तार|टीज़र|ट्रेलर|चेतावनी|डायमंड प्ले बटन|खुलासा|धमाका|रिकॉर्ड|कमबैक|भड़के|पलटवार)"
+    m_trig = re.search(triggers, card_headline, re.IGNORECASE)
+    if m_trig and m_trig.group(1) not in highlights:
+        highlights.append(m_trig.group(1).strip())
+    # 3. Quoted title / name (avoid contractions like 'It's'!)
+    for m_q in re.finditer(r"(?<!\w)[‘'\"“]([^’'\"”]{3,24})[’'\"”](?!\w|s\b|t\b|re\b|ll\b|ve\b)", card_headline):
+        cand = m_q.group(1).strip()
+        if cand and cand.lower() not in {"it", "the", "a", "an", "he", "she"} and cand not in highlights:
+            highlights.append(cand)
+            break
+    # 4. Fallback: first 2 meaningful words
+    if not highlights:
+        words = [w.strip("‘’'\"“”,.:;!?") for w in card_headline.split() if len(w) > 2]
+        if words:
+            highlights.append(" ".join(words[:2]))
+    return highlights[:2]
+
+
+def _pick_bottom_highlight(bottom_text: str, language: str) -> str:
+    if not bottom_text:
+        return ""
+    # Prefer stat/money/quoted payoff phrase
+    m = re.search(r"(₹\s?\d+(?:\.\d+)?\s*(?:Crore|Cr|Lakh|करोड़|लाख)?|[‘'][^’']{3,32}[’']|\b\d+(?:\.\d+)?\s*(?:Crore|Lakh|Years?|%|करोड़|लाख|साल|रन)\b)", bottom_text, re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    sents = _extract_sentences(bottom_text)
+    target = sents[-1] if sents else bottom_text
+    words = target.split()
+    return " ".join(words[-4:]).strip(" .") if len(words) >= 4 else target.strip(" .")
+
+
+def _detect_comparison_data(title: str, summary: str) -> dict[str, Any]:
+    """Auto-detect VS / Day 1 vs Day 2 / Year vs Year / ₹ stat pairs for split-screen cards."""
+    text = f"{title} {summary}"
+    empty = {
+        "is_comparison": False,
+        "compare_left_label": "",
+        "compare_left_stat": "",
+        "compare_right_label": "",
+        "compare_right_stat": "",
+    }
+    # Pattern 1: Day 1 ... Day 2 with ₹ amounts
+    m_days = re.findall(r"(Day\s*\d)[^₹]{0,20}(₹\s?\d+(?:\.\d+)?\s*(?:Cr|Crore|Lakh)?)", text, re.IGNORECASE)
+    if len(m_days) >= 2:
+        return {
+            "is_comparison": True,
+            "compare_left_label": m_days[0][0].upper(),
+            "compare_left_stat": m_days[0][1].strip(),
+            "compare_right_label": m_days[1][0].upper(),
+            "compare_right_stat": m_days[1][1].strip(),
+        }
+    # Pattern 1b (Hindi): पहले दिन / दिन 1 ... दूसरे दिन / दिन 2 with करोड़ / लाख / ₹ amounts
+    m_hi_stats = re.findall(r"(?:₹\s*)?\d+(?:\.\d+)?\s*(?:करोड़|लाख)", text)
+    if len(m_hi_stats) >= 2 and m_hi_stats[0] != m_hi_stats[1]:
+        if re.search(r"पहले दिन|दिन\s*1|ओपनिंग", text) and re.search(r"दूसरे दिन|तीसरे दिन|दिन\s*[23]", text):
+            return {
+                "is_comparison": True,
+                "compare_left_label": "दिन 1",
+                "compare_left_stat": m_hi_stats[0].strip(),
+                "compare_right_label": "अब तक" if "तीसरे" in text else "दिन 2",
+                "compare_right_stat": m_hi_stats[1].strip(),
+            }
+        return {
+            "is_comparison": True,
+            "compare_left_label": "पहले",
+            "compare_left_stat": m_hi_stats[0].strip(),
+            "compare_right_label": "अब",
+            "compare_right_stat": m_hi_stats[1].strip(),
+        }
+    # Pattern 2: X vs Y / X बनाम Y in headline
+    m_vs = re.search(r"([A-Za-z0-9'\s]{2,18})\s+(?:vs\.?|versus|v/s)\s+([A-Za-z0-9'\s]{2,18})", title, re.IGNORECASE)
+    if not m_vs and "बनाम" in title:
+        hi_parts = title.split("बनाम", 1)
+        left_hi = " ".join(hi_parts[0].split()[-2:])
+        right_hi = " ".join(hi_parts[1].split()[:2])
+        if left_hi and right_hi:
+            return {
+                "is_comparison": True,
+                "compare_left_label": left_hi,
+                "compare_left_stat": m_hi_stats[0].strip() if len(m_hi_stats) >= 1 else "",
+                "compare_right_label": right_hi,
+                "compare_right_stat": m_hi_stats[1].strip() if len(m_hi_stats) >= 2 else "",
+            }
+    if m_vs:
+        left = " ".join(m_vs.group(1).split()[-2:]).upper()
+        right = " ".join(m_vs.group(2).split()[:2]).upper()
+        stats = re.findall(r"₹\s?\d+(?:\.\d+)?\s*(?:Cr|Crore|Lakh)?", text, re.IGNORECASE)
+        return {
+            "is_comparison": True,
+            "compare_left_label": left,
+            "compare_left_stat": stats[0].strip() if len(stats) >= 1 else "",
+            "compare_right_label": right,
+            "compare_right_stat": stats[1].strip() if len(stats) >= 2 else "",
+        }
+    # Pattern 3: Two distinct years like 2008 & 2026
+    years = sorted(set(re.findall(r"\b(19\d{2}|20[0-2]\d)\b", text)))
+    if len(years) >= 2 and int(years[-1]) - int(years[0]) >= 3:
+        return {
+            "is_comparison": True,
+            "compare_left_label": years[0],
+            "compare_left_stat": "THEN",
+            "compare_right_label": years[-1],
+            "compare_right_stat": "NOW",
+        }
+    # Pattern 4: Two distinct ₹ amounts
+    stats = re.findall(r"₹\s?\d+(?:\.\d+)?\s*(?:Cr|Crore|Lakh)?", text, re.IGNORECASE)
+    if len(stats) >= 2 and stats[0] != stats[1]:
+        return {
+            "is_comparison": True,
+            "compare_left_label": "BEFORE",
+            "compare_left_stat": stats[0].strip(),
+            "compare_right_label": "NOW",
+            "compare_right_stat": stats[1].strip(),
+        }
+    return empty
 
 
 SHAYARI_BANK_HI = [
@@ -280,112 +730,149 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
     theme = PILLAR_THEMES[pillar]
     clean = _clean_headline_for_split(str(story.get("title") or ""))
 
-    # Split into a punchy 2-part visual headline without cutting off mid-sentence
-    parts = re.split(r"[:;|—–]\s*", clean, maxsplit=1)
+    # Build a complete, never-truncated card headline (Title Case for EN)
+    card_headline_raw = _smart_trim_complete(clean, max_chars=128)
+    card_headline = _to_smart_title_case(card_headline_raw) if language == "en" else card_headline_raw
+    card_emoji = _pick_viral_emoji(f"{clean} {story.get('summary', '')}", pillar)
+    highlight_words = _extract_highlight_words(card_headline, language=language)
+
+    # Split into a punchy 2-part visual headline (used by breaking_spotlight, broadsheet & carousels)
+    parts = re.split(r"[:;|—–]\s*", card_headline, maxsplit=1)
     if len(parts) == 2 and len(parts[0].split()) >= 2 and len(parts[1].split()) >= 2:
-        top_raw, hi_raw = parts[0], _trim_words(parts[1], 88)
+        top_raw, hi_raw = parts[0], _smart_trim_complete(parts[1], 88)
     else:
-        words = clean.split()
+        words = card_headline.split()
         if len(words) <= 4:
             mid = max(1, len(words) // 2)
             top_raw = " ".join(words[:mid])
-            hi_raw = " ".join(words[mid:]) or clean
+            hi_raw = " ".join(words[mid:]) or card_headline
         else:
-            if len(clean) > 145:
-                capped = _trim_words(clean, 145).split()
-            else:
-                capped = words
-            split_idx = max(3, int(len(capped) * 0.52))
-            top_raw = " ".join(capped[:split_idx])
-            hi_raw = " ".join(capped[split_idx:])
+            split_idx = max(3, int(len(words) * 0.50))
+            top_raw = " ".join(words[:split_idx])
+            hi_raw = " ".join(words[split_idx:])
 
-    summary = str(story.get("summary") or "").strip()
-    sentences = _extract_sentences(summary) if summary else []
-    cleaned_sum = " ".join(sentences) if sentences else summary
+    summary_raw = _clean_summary_text(str(story.get("summary") or ""))
+    sentences = _extract_sentences(summary_raw) if summary_raw else []
+    cleaned_sum = " ".join(sentences) if sentences else summary_raw
     if sentences:
-        first_sent = sentences[0]
-        sub_words = first_sent.split()[:15]
-        subheadline = " ".join(sub_words) + ("..." if len(first_sent.split()) > 15 else "")
+        first_sent = _smart_trim_complete(sentences[0], max_chars=135)
+        subheadline = first_sent
     else:
         subheadline = ""
-    if not subheadline or subheadline.lower() == clean.lower()[: len(subheadline)]:
-        subheadline = (
-            f"{story.get('primary_source', 'News')} विश्लेषण • पूरा अपडेट"
-            if language == "hi"
-            else f"Verified multi-outlet report • {', '.join(story.get('sources', ['Top Outlets'])[:2])}"
-        )
+    if not subheadline or subheadline.lower()[:28] == clean.lower()[:28]:
+        if len(sentences) >= 2:
+            subheadline = _smart_trim_complete(sentences[1], max_chars=135)
+        else:
+            subheadline = (
+                "सोशल मीडिया पर इस खबर ने तहलका मचा दिया है — जानिए पूरा अपडेट!"
+                if language == "hi"
+                else "The Internet Is Reacting Fast — Here Is What Happened Next."
+            )
 
-    # Avoid repeating the exact same opening sentence in broadsheet subheadline + body
+    bottom_bar_text = _smart_trim_complete(subheadline, max_chars=148)
+    if language == "en":
+        bottom_bar_text = _to_smart_title_case(bottom_bar_text)
+    bottom_highlight = _pick_bottom_highlight(bottom_bar_text, language=language)
+    reel_hook_line = f"{_smart_trim_complete(card_headline, max_chars=74)} {card_emoji}".strip()
+    comparison = _detect_comparison_data(clean, cleaned_sum)
+
     if len(sentences) >= 2:
-        body_summary = _trim_words(" ".join(sentences[1:]), 235)
+        body_summary = _smart_trim_complete(" ".join(sentences[1:]), 235)
     elif sentences:
-        body_summary = _trim_words(sentences[0], 235)
+        body_summary = _smart_trim_complete(sentences[0], 235)
     else:
-        body_summary = subheadline
+        body_summary = bottom_bar_text
 
-    bullets = sentences[:4]
+    bullets = [_smart_trim_complete(s, 105) for s in sentences[:4]]
     while len(bullets) < 3:
         if language == "hi":
             defaults = [
-                clean,
+                card_headline,
                 f"मुख्य स्रोत: {story.get('primary_source', 'न्यूज़ डेस्क')}",
-                "आगे के घटनाक्रम और विशेषज्ञ विश्लेषण पर नज़र।",
+                "आगे की हर बड़ी अपडेट के लिए फॉलो करें।",
             ]
         else:
             defaults = [
-                clean,
+                card_headline,
                 f"Reported across {', '.join(story.get('sources', ['Leading Outlets'])[:2])}",
-                "Key policy and public impact developments expected next.",
+                "Fans & netizens are debating what happens next.",
             ]
         bullets.append(defaults[len(bullets) % len(defaults)])
 
     quote_match = re.search(r"[‘'“\"]([^’'”\"]{16,160})[’'”\"]", f"{clean}. {cleaned_sum}")
-    quote_text = quote_match.group(1).strip() if quote_match else (subheadline or clean)
+    quote_text = quote_match.group(1).strip() if quote_match else (subheadline or card_headline)
     quote_author = str(story.get("primary_source") or "ZENNEWS DESK").upper()
-    quote_handle = f"{brand_handle}  •  {story.get('age_label') or ('ताज़ा अपडेट' if language == 'hi' else 'Verified Report')}"
+    quote_handle = f"{brand_handle}  •  {story.get('age_label') or ('ताज़ा अपडेट' if language == 'hi' else 'Trending Now')}"
 
     if language == "hi":
         kicker = theme["kicker_hi"]
         pillar_ctas = {
-            "politics": "इस सियासी कदम पर आपकी क्या राय है? कमेंट में बताएं!",
-            "finance": "क्या इसका सीधा असर आपकी जेब पर पड़ेगा? कमेंट करें!",
-            "global": "भारत और दुनिया के लिए यह कितना बड़ा मोड़ है?",
-            "breaking": "इस बड़ी खबर पर आपकी पहली प्रतिक्रिया क्या है?",
-            "viral": "क्या आप इस बात से सहमत हैं? अपनी राय लिखें!",
+            "masala": "Hit या Flop? कमेंट में बताओ और दोस्त को भेजो 🔥",
+            "drama": "गलती किसकी थी? सच बताओ कमेंट में 👀",
+            "sports": "कौन जीतेगा? अपनी टीम कमेंट करो 🔥",
+            "politics": "इस कदम पर आपकी क्या राय है? कमेंट में बताएं 👇",
+            "finance": "आपकी जेब पर इसका क्या असर होगा? कमेंट करें!",
+            "global": "दुनिया और भारत के लिए यह कितना बड़ा मोड़ है?",
+            "breaking": "इस बड़ी खबर पर आपकी पहली प्रतिक्रिया क्या है? 😳",
+            "viral": "ये अपने ग्रुप चैट में भेज दो 💀",
         }
         pillar_tags = {
-            "politics": "#HindiNews #IndianPolitics #BreakingNews #UPNews #DelhiNews",
+            "masala": "#BollywoodMasala #FilmyGyan #HindiNews #TrendingIndia #BollywoodNews",
+            "drama": "#ViralDrama #TrendingIndia #BiggBoss #SocialMediaBuzz #HindiNews",
+            "sports": "#CricketIndia #IPL #ViratKohli #SportsNews #HindiNews",
+            "politics": "#HindiNews #IndianPolitics #BreakingNews #IndiaNews #DelhiNews",
             "finance": "#BusinessNews #PersonalFinance #IndiaEconomy #HindiNews #MoneyUpdate",
             "global": "#WorldNews #Geopolitics #GlobalUpdate #HindiNews #IndiaGlobal",
             "breaking": "#BreakingNews #HindiNews #LatestNews #IndiaNews #TopStory",
-            "viral": "#TrendingIndia #ViralNews #HindiNews #DailyUpdate #India",
+            "viral": "#TrendingIndia #ViralNews #MemesIndia #HindiNews #DailyBuzz",
         }
-        debate_cta = pillar_ctas.get(pillar, pillar_ctas["viral"])
+        debate_cta = (
+            "गलती किसकी थी? कमेंट में सच बताओ 👀"
+            if re.search(r"विवाद|हंगामा|आलोचना|भड़के|पलटवार|ट्रोल", clean)
+            else pillar_ctas.get(pillar, pillar_ctas["viral"])
+        )
         tags = pillar_tags.get(pillar, pillar_tags["viral"])
-        cap_summary = cleaned_sum[:220].rstrip(" ,;:") + ("." if cleaned_sum and not cleaned_sum[:220].endswith((".", "।")) else "") if summary else subheadline
-        caption = f"{clean}\n\n{cap_summary}\n\n💬 {debate_cta}\n\n📲 रोज़ाना तेज़ और बेबाक खबरों के लिए फॉलो करें {brand_handle}\n\n{tags}"
+        cap_body = _smart_trim_complete(cleaned_sum, 210) if cleaned_sum else bottom_bar_text
+        if cap_body.lower()[:32] == card_headline.lower()[:32] and bottom_bar_text.lower()[:28] != card_headline.lower()[:28]:
+            cap_body = bottom_bar_text
+        caption = f"{card_headline} {card_emoji}\n\n{cap_body}\n\n💬 {debate_cta}\n\n📲 रोज़ाना मसाला, ट्रेंडिंग और बड़ी खबरों के लिए फॉलो करें {brand_handle}\n\n{tags}"
     else:
         kicker = theme["kicker_en"]
         pillar_ctas = {
-            "politics": "Fair move or political drama? Drop your take!",
-            "finance": "Smart reform or hidden cost? Share your view!",
-            "global": "Major shift or temporary noise? Weigh in below!",
-            "breaking": "What's your immediate reaction to this update?",
-            "viral": "Do you agree with this? Let's hear it below!",
+            "masala": "Hit or Overhyped? Drop Your Take Below 🔥",
+            "drama": "Who's Wrong Here? Send This To Your Group Chat 👀",
+            "sports": "Clutch Moment Or Lucky Escape? Comment Below 🔥",
+            "politics": "Fair Move Or Pure Drama? Drop Your Take 👇",
+            "finance": "Smart Move Or Hidden Cost? Share Your View!",
+            "global": "Major Shift Or Temporary Noise? Weigh In Below!",
+            "breaking": "Your First Reaction To This? 😳",
+            "viral": "Send This To A Friend Who Needs To See It 💀",
         }
         pillar_tags = {
+            "masala": "#Bollywood #PopCulture #BollywoodNews #TrendingIndia #ZenNews",
+            "drama": "#ViralNews #InternetDrama #TrendingNow #IndiaBuzz #ZenNews",
+            "sports": "#Cricket #TeamIndia #CricketNews #SportsDrama #ZenNews",
             "politics": "#IndianPolitics #IndiaNews #BreakingNews #CurrentAffairs #ZenNews",
             "finance": "#IndiaFinance #MarketWatch #EconomyNews #PersonalFinance #ZenNews",
             "global": "#WorldNews #Geopolitics #GlobalAffairs #IndiaGlobal #ZenNews",
             "breaking": "#BreakingNews #IndiaNews #LatestUpdates #TopStory #ZenNews",
-            "viral": "#TrendingIndia #IndiaNews #DailyBrief #ViralUpdate #ZenNews",
+            "viral": "#TrendingIndia #ViralUpdate #PopCultureIndia #DailyBuzz #ZenNews",
         }
-        debate_cta = pillar_ctas.get(pillar, pillar_ctas["viral"])
+        debate_cta = (
+            "Who's Right Here? Drop Your Take Below 👀"
+            if re.search(r"\b(row|controversy|backlash|slams|attacks|critics)\b", clean.lower())
+            else pillar_ctas.get(pillar, pillar_ctas["viral"])
+        )
         tags = pillar_tags.get(pillar, pillar_tags["viral"])
-        cap_summary = cleaned_sum[:220].rstrip(" ,;:") + ("." if cleaned_sum and not cleaned_sum[:220].endswith(".") else "") if summary else subheadline
-        caption = f"{clean}\n\n{cap_summary}\n\n💬 {debate_cta}\n\n📲 Follow {brand_handle} for daily unfiltered news.\n\n{tags}"
+        cap_body = _smart_trim_complete(cleaned_sum, 210) if cleaned_sum else bottom_bar_text
+        if cap_body.lower()[:32] == card_headline.lower()[:32] and bottom_bar_text.lower()[:28] != card_headline.lower()[:28]:
+            cap_body = bottom_bar_text
+        caption = f"{card_headline} {card_emoji}\n\n{cap_body}\n\n💬 {debate_cta}\n\n📲 Follow {brand_handle} for daily masala, viral drama & breaking news.\n\n{tags}"
 
     char_subjects = {
+        "masala": "dramatic editorial spotlight illustration of a glowing cinema red carpet marquee and cameras",
+        "drama": "dramatic editorial illustration of a neon smartphone exploding with viral notifications and spotlights",
+        "sports": "dramatic editorial illustration of a floodlit cricket stadium silhouette with golden confetti",
         "politics": "dramatic editorial illustration of an intense Indian political commentator silhouette at a glowing studio podium with crimson rim lighting",
         "finance": "dramatic editorial illustration of a sharp financial analyst silhouette with glowing emerald holographic charts and gold accents",
         "global": "dramatic editorial illustration of a geopolitical strategist silhouette beside a glowing cyan holographic globe",
@@ -402,6 +889,13 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
     return {
         "pillar": pillar,
         "kicker": kicker,
+        "card_headline": card_headline,
+        "card_emoji": card_emoji,
+        "highlight_words": highlight_words,
+        "bottom_bar_text": bottom_bar_text,
+        "bottom_highlight": bottom_highlight,
+        "reel_hook_line": reel_hook_line,
+        **comparison,
         "headline_top": top_raw.strip(),
         "headline_highlight": hi_raw.strip(),
         "subheadline": subheadline,
@@ -534,21 +1028,46 @@ def enrich_brief_for_edition(
 
 
 def generate_post_brief(story: dict[str, Any], language: str, settings: Settings) -> dict[str, Any]:
-    """Generate punchy copy + art direction using Free-Tier Gemini/Groq with zero-API fallback."""
+    """Generate punchy copy + art direction using Gemini -> Groq -> OpenRouter -> Pollinations -> Ollama -> Fallback."""
     prompt = _build_copy_prompt(story, language=language, brand_name=settings.brand_name)
 
+    provider = ""
     ai_data = _call_gemini_copy(prompt, settings)
-    provider = f"gemini:{settings.gemini_text_model}" if ai_data else ""
+    if ai_data:
+        used_m = ai_data.pop("_used_model", settings.gemini_text_model or "gemini-3.5-flash-lite")
+        provider = f"gemini:{used_m}"
 
     if not ai_data:
         ai_data = _call_groq_copy(prompt, settings)
-        provider = f"groq:{settings.groq_model}" if ai_data else ""
+        if ai_data:
+            provider = f"groq:{settings.groq_model}"
+
+    if not ai_data:
+        ai_data = _call_openrouter_copy(prompt, settings)
+        if ai_data:
+            provider = f"openrouter:{getattr(settings, 'openrouter_model', 'openrouter/free')}"
+
+    if not ai_data:
+        ai_data = _call_pollinations_copy(prompt, settings)
+        if ai_data:
+            provider = f"pollinations:{getattr(settings, 'pollinations_text_model', 'openai')}"
+
+    if not ai_data:
+        ai_data = _call_ollama_copy(prompt, settings)
+        if ai_data:
+            provider = f"ollama:{getattr(settings, 'ollama_model', 'qwen2.5:7b')}"
 
     fallback = _deterministic_copy(story, language=language, brand_handle=settings.brand_handle)
     if not ai_data:
         return fallback
 
-    merged = {**fallback, **{k: v for k, v in ai_data.items() if v}}
+    merged = {**fallback, **{k: v for k, v in ai_data.items() if v not in (None, "", [])}}
+    # Normalize highlight_words (list) and bottom_highlight (str) across varied LLM outputs
+    if isinstance(merged.get("highlight_words"), str):
+        merged["highlight_words"] = [merged["highlight_words"]]
+    if isinstance(merged.get("bottom_highlight"), list):
+        bh_list = [str(x).strip() for x in merged["bottom_highlight"] if str(x).strip()]
+        merged["bottom_highlight"] = bh_list[0] if bh_list else ""
     if merged.get("pillar") not in PILLAR_THEMES:
         merged["pillar"] = fallback["pillar"]
     merged["ai_provider"] = provider

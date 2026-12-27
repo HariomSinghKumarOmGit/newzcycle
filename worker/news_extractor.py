@@ -54,9 +54,36 @@ CURIOSITY_TRIGGERS = (
     "why", "how", "secret", "truth", "biggest", "first time", "shock", "viral",
     "must know", "changed", "rule", "rules", "new rule", "warning", "alert",
     "crore", "lakh", "billion", "million", "rs ", "₹", "%", "record", "massive",
+    "nobody", "actually", "real reason", "dropped", "failed", "unnoticed",
     "क्यों", "कैसे", "सच", "सबसे बड़ा", "पहली बार", "वायरल", "चौंकाने", "नया नियम",
     "नियम", "अलर्ट", "करोड़", "लाख", "अरब", "बड़ा बदलाव", "रहस्य",
 )
+
+DRAMA_MASALA_TRIGGERS = (
+    "bollywood", "salman", "shah rukh", "srk", "deepika", "alia", "ranbir", "katrina",
+    "priyanka", "akshay", "hrithik", "prabhas", "allu arjun", "yash", "vijay", "nayanthara",
+    "rashmika", "anushka", "virat", "kohli", "rohit sharma", "dhoni", "hardik", "ipl",
+    "bigg boss", "bb", "samay raina", "elvish", "munawar", "carryminati", "scout",
+    "urfi", "orhan", "orry", "karan johar", "kapil sharma", "diljit", "mc stan",
+    "honey singh", "badshah", "box office", "teaser", "trailer", "first look", "poster",
+    "comeback", "reunion", "wedding", "divorce", "breakup", "dating", "rumour", "rumor",
+    "spotted", "airport", "crying", "cried", "trolled", "troll", "roast", "meme",
+    "unfollow", "unfollowed", "beef", "feud", "slammed", "clapback", "drama", "gossip",
+    "blind item", "leaked", "deleted", "diamond play", "ott", "netflix", "prime video",
+    "hotstar", "jiohotstar", "marvel", "avengers", "doomsday", "series", "season",
+    "movie", "film", "actor", "actress", "star", "celeb", "celebrity", "influencer",
+    "youtuber", "streamer", "creator", "concert", "song", "viral video", "netizens",
+    "बॉलीवुड", "सलमान", "शाहरुख", "दीपिका", "आलिया", "रणबीर", "विराट", "कोहली", "रोहित",
+    "धोनी", "आईपीएल", "बिग बॉस", "एल्विश", "समय रैना", "मुनव्वर", "बॉक्स ऑफिस",
+    "टीज़र", "ट्रेलर", "फर्स्ट लुक", "शादी", "तलाक", "ब्रेकअप", "डेटिंग", "ट्रोल",
+    "मीम", "ड्रामा", "गॉसिप", "वायरल वीडियो", "यूज़र्स", "फैंस", "फ़िल्म", "फिल्म",
+    "एक्टर", "एक्ट्रेस", "मूवी", "ओटीटी", "नेटफ्लिक्स", "गाना", "कंट्रोवर्सी",
+)
+
+REDDIT_HEADERS = {
+    "User-Agent": "python:zennews.masala.bot:v1.0 (by /u/zennews_app)",
+    "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml;q=0.9",
+}
 
 STOPWORDS = {
     "the", "a", "an", "in", "on", "at", "to", "for", "of", "and", "or", "is", "are",
@@ -138,6 +165,23 @@ def classify_story_region(title: str, summary: str = "", feed_regions: list[str]
     return "india"
 
 
+def classify_topic_bucket(title: str, summary: str = "", feed_buckets: list[str] | None = None) -> str:
+    """Classify a story as 'masala' (trending/drama/pop-culture/sports/memes) or 'news' (hard news)."""
+    text = f" {title} {summary} ".lower()
+    masala_hits = sum(1 for kw in DRAMA_MASALA_TRIGGERS if kw in text)
+    buckets = [b for b in (feed_buckets or []) if b in ("masala", "news")]
+    if buckets:
+        masala_votes = sum(1 for b in buckets if b == "masala")
+        news_votes = sum(1 for b in buckets if b == "news")
+        if masala_votes > news_votes:
+            return "masala"
+        if news_votes > masala_votes and masala_hits < 2:
+            return "news"
+    if masala_hits >= 1:
+        return "masala"
+    return "news"
+
+
 def is_valid_image_url(url: str | None) -> bool:
     if not url:
         return False
@@ -165,6 +209,21 @@ def _clean_text(raw: str | None) -> str:
     txt = html.unescape(raw)
     if "<" in txt and ">" in txt:
         txt = BeautifulSoup(txt, "html.parser").get_text(" ", strip=True)
+    # Repair common UTF-8-as-Latin1/CP1252 mojibake from Indian entertainment RSS feeds
+    for bad, good in (
+        ("â€™", "’"), ("â€˜", "‘"), ("â€œ", "“"), ("â€\x9d", "”"), ("â€\"", "”"),
+        ("â€”", "—"), ("â€“", "–"), ("â€¦", "…"), ("âs ", "’s "), ("âs", "’s"),
+        ("\xa0", " "), ("\u200b", ""), ("\ufeff", ""),
+    ):
+        if bad in txt:
+            txt = txt.replace(bad, good)
+    if "â€" in txt or "Ã" in txt:
+        try:
+            fixed = txt.encode("latin-1", errors="ignore").decode("utf-8", errors="ignore")
+            if fixed and len(fixed) >= len(txt) * 0.7:
+                txt = fixed
+        except Exception:
+            pass
     return re.sub(r"\s+", " ", txt).strip()
 
 
@@ -397,44 +456,97 @@ def fetch_single_feed(source_cfg: dict[str, str]) -> list[dict[str, Any]]:
     name = str(source_cfg.get("name") or source_cfg.get("url") or "News").strip()
     url = str(source_cfg.get("url") or "").strip()
     feed_region = str(source_cfg.get("region") or "mix").strip().lower()
+    feed_bucket = str(source_cfg.get("bucket") or "news").strip().lower()
+    feed_type = str(source_cfg.get("feed_type") or "").strip().lower()
+    if not feed_type:
+        if "reddit.com" in url:
+            feed_type = "reddit"
+        elif "trends.google.com" in url:
+            feed_type = "trends"
     if not url:
         return []
     out: list[dict[str, Any]] = []
+    req_headers = REDDIT_HEADERS if feed_type == "reddit" else HEADERS
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=12)
+        resp = requests.get(url, headers=req_headers, timeout=12)
         if resp.status_code != 200 or not resp.content:
             return []
         content_bytes = resp.content
-        items_parsed: list[dict[str, str]] = []
+        items_parsed: list[dict[str, Any]] = []
 
         try:
             root = ET.fromstring(content_bytes)
-            rss_items = root.findall(".//item")
-            if rss_items:
-                for it in rss_items[:30]:
-                    items_parsed.append(
-                        {
-                            "title": it.findtext("title") or "",
-                            "link": it.findtext("link") or "",
-                            "summary": it.findtext("description") or "",
-                            "pub": it.findtext("pubDate") or it.findtext("{http://purl.org/dc/elements/1.1/}date") or "",
-                            "image_url": _extract_xml_item_image(it, base_url=url),
-                        }
-                    )
+            if feed_type == "trends":
+                ht_ns = "{https://trends.google.com/trending/rss}"
+                for it in root.findall(".//item")[:20]:
+                    topic_title = _clean_text(it.findtext("title"))
+                    approx_traffic = _clean_text(it.findtext(f"{ht_ns}approx_traffic"))
+                    pic = (it.findtext(f"{ht_ns}picture") or "").strip()
+                    pub = it.findtext("pubDate") or ""
+                    news_items = it.findall(f"{ht_ns}news_item")
+                    if news_items:
+                        ni = news_items[0]
+                        ni_title = _clean_text(ni.findtext(f"{ht_ns}news_item_title"))
+                        ni_url = (ni.findtext(f"{ht_ns}news_item_url") or "").strip()
+                        ni_pic = (ni.findtext(f"{ht_ns}news_item_picture") or pic).strip()
+                        ni_src = _clean_text(ni.findtext(f"{ht_ns}news_item_source"))
+                        headline = ni_title or topic_title
+                        if headline:
+                            summary_bits = [f"Trending in India: {topic_title}"]
+                            if approx_traffic:
+                                summary_bits.append(f"({approx_traffic} searches)")
+                            if ni_src:
+                                summary_bits.append(f"via {ni_src}")
+                            items_parsed.append(
+                                {
+                                    "title": headline,
+                                    "link": ni_url or it.findtext("link") or "",
+                                    "summary": " ".join(summary_bits),
+                                    "pub": pub,
+                                    "image_url": ni_pic or pic,
+                                    "engagement_hint": 40 if "+" in approx_traffic else 20,
+                                    "trend_topic": topic_title,
+                                }
+                            )
+                    elif topic_title:
+                        items_parsed.append(
+                            {
+                                "title": topic_title,
+                                "link": it.findtext("link") or "",
+                                "summary": f"Trending in India ({approx_traffic or 'rising searches'})",
+                                "pub": pub,
+                                "image_url": pic,
+                                "engagement_hint": 20,
+                                "trend_topic": topic_title,
+                            }
+                        )
             else:
-                ns = "{http://www.w3.org/2005/Atom}"
-                for entry in root.findall(f".//{ns}entry")[:30]:
-                    link_el = entry.find(f"{ns}link")
-                    href = link_el.attrib.get("href", "") if link_el is not None else ""
-                    items_parsed.append(
-                        {
-                            "title": entry.findtext(f"{ns}title") or "",
-                            "link": href,
-                            "summary": entry.findtext(f"{ns}summary") or entry.findtext(f"{ns}content") or "",
-                            "pub": entry.findtext(f"{ns}updated") or entry.findtext(f"{ns}published") or "",
-                            "image_url": _extract_xml_item_image(entry, base_url=url),
-                        }
-                    )
+                rss_items = root.findall(".//item")
+                if rss_items:
+                    for it in rss_items[:30]:
+                        items_parsed.append(
+                            {
+                                "title": it.findtext("title") or "",
+                                "link": it.findtext("link") or "",
+                                "summary": it.findtext("description") or "",
+                                "pub": it.findtext("pubDate") or it.findtext("{http://purl.org/dc/elements/1.1/}date") or "",
+                                "image_url": _extract_xml_item_image(it, base_url=url),
+                            }
+                        )
+                else:
+                    ns = "{http://www.w3.org/2005/Atom}"
+                    for entry in root.findall(f".//{ns}entry")[:30]:
+                        link_el = entry.find(f"{ns}link")
+                        href = link_el.attrib.get("href", "") if link_el is not None else ""
+                        items_parsed.append(
+                            {
+                                "title": entry.findtext(f"{ns}title") or "",
+                                "link": href,
+                                "summary": entry.findtext(f"{ns}summary") or entry.findtext(f"{ns}content") or "",
+                                "pub": entry.findtext(f"{ns}updated") or entry.findtext(f"{ns}published") or "",
+                                "image_url": _extract_xml_item_image(entry, base_url=url),
+                            }
+                        )
         except ET.ParseError:
             soup = BeautifulSoup(content_bytes, "html.parser")
             rss_tags = soup.find_all("item")
@@ -461,11 +573,16 @@ def fetch_single_feed(source_cfg: dict[str, str]) -> list[dict[str, Any]]:
 
         for row in items_parsed:
             title = _clean_text(row["title"])
+            # Skip Reddit meta/mod sticky threads or tiny titles
+            if feed_type == "reddit" and re.match(r"^(?:daily|weekly|monthly|megathread|reminder|mod\s+post|rules|thread)\b", title.lower()):
+                continue
             link = str(row["link"] or "").strip()
             if len(title) < 15 or not link:
                 continue
             hrs_old, age_label = _parse_pubdate(row["pub"])
             summary = _clean_text(row["summary"])[:360]
+            summary = re.sub(r"\s*submitted by\s+/u/\S+.*$", "", summary, flags=re.IGNORECASE).strip()
+            summary = re.sub(r"\s*\[link\]\s*\[comments\]\s*$", "", summary, flags=re.IGNORECASE).strip()
             img_u = str(row.get("image_url") or "").strip()
             out.append(
                 {
@@ -474,10 +591,11 @@ def fetch_single_feed(source_cfg: dict[str, str]) -> list[dict[str, Any]]:
                     "url": link,
                     "source": name,
                     "feed_region": feed_region,
-                    "platform": "website",
+                    "feed_bucket": feed_bucket,
+                    "platform": feed_type or "website",
                     "hours_old": hrs_old,
                     "age_label": age_label,
-                    "engagement_hint": 0,
+                    "engagement_hint": int(row.get("engagement_hint") or (15 if feed_type == "reddit" else 0)),
                     "image_url": img_u if is_valid_image_url(img_u) else "",
                 }
             )
@@ -505,14 +623,17 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
         cand_img = str(item.get("image_url") or "").strip()
         valid_img = cand_img if is_valid_image_url(cand_img) else ""
         item_region = str(item.get("feed_region") or "mix").lower()
+        item_bucket = str(item.get("feed_bucket") or "news").lower()
 
         if matched:
             if item["source"] not in matched["sources"]:
                 matched["sources"].append(item["source"])
             matched["_feed_regions"].append(item_region)
+            matched["_feed_buckets"].append(item_bucket)
             if len(item.get("summary", "")) > len(matched.get("summary", "")):
                 matched["summary"] = item["summary"]
             matched["hours_old"] = min(matched["hours_old"], float(item.get("hours_old", 6.0)))
+            matched["engagement_hint"] = max(int(matched.get("engagement_hint") or 0), int(item.get("engagement_hint") or 0))
             if valid_img:
                 if valid_img not in matched["image_candidates"]:
                     matched["image_candidates"].append(valid_img)
@@ -523,6 +644,7 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
                 {
                     "_tokens": tokens,
                     "_feed_regions": [item_region],
+                    "_feed_buckets": [item_bucket],
                     "story_id": _story_id_for(title, item["url"]),
                     "title": title,
                     "summary": item.get("summary", ""),
@@ -542,6 +664,7 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
     for cl in clusters:
         cl.pop("_tokens", None)
         feed_regs = cl.pop("_feed_regions", [])
+        feed_buckets = cl.pop("_feed_buckets", [])
         text = f"{cl['title']} {cl.get('summary', '')}".lower()
         tags: list[str] = []
         coverage = len(cl["sources"])
@@ -559,6 +682,11 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
             score += min(24, conflict_hits * 9)
             tags.append("High Debate" if language == "en" else "बड़ी बहस / विवाद")
 
+        masala_hits = sum(1 for kw in DRAMA_MASALA_TRIGGERS if kw in text)
+        if masala_hits:
+            score += min(28, masala_hits * 9)
+            tags.append("Masala & Drama" if language == "en" else "मसाला और ड्रामा")
+
         stake_hits = sum(1 for kw in PUBLIC_STAKES_TRIGGERS if kw in text)
         if stake_hits:
             score += min(20, stake_hits * 6)
@@ -566,8 +694,15 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
 
         curiosity_hits = sum(1 for kw in CURIOSITY_TRIGGERS if kw in text) + (1 if re.search(r"\d+", text) else 0)
         if curiosity_hits:
-            score += min(16, curiosity_hits * 5)
+            score += min(18, curiosity_hits * 5)
             tags.append("Curiosity / Numbers" if language == "en" else "चौंकाने वाले आंकड़े")
+
+        eng_hint = int(cl.get("engagement_hint") or 0)
+        if eng_hint >= 30:
+            score += 14
+            tags.append("Search Spike" if language == "en" else "तेज़ ट्रेंड")
+        elif eng_hint >= 10:
+            score += 8
 
         hrs = cl["hours_old"]
         score += 14 if hrs <= 3 else (9 if hrs <= 8 else (4 if hrs <= 24 else 0))
@@ -577,12 +712,14 @@ def score_and_cluster(raw_items: list[dict[str, Any]], language: str) -> list[di
             tags.append("Breaking Headline" if language == "en" else "ताज़ा खबर")
 
         region = classify_story_region(cl["title"], cl.get("summary", ""), feed_regs)
+        topic_bucket = classify_topic_bucket(cl["title"], cl.get("summary", ""), feed_buckets)
 
         scored.append(
             {
                 **cl,
                 "language": language,
                 "region": region,
+                "topic_bucket": topic_bucket,
                 "coverage_count": coverage,
                 "psychology_score": final_score,
                 "psychology_tags": tags[:4],
@@ -638,10 +775,10 @@ def _select_diverse_bucket(ranked_bucket: list[dict[str, Any]], target_count: in
     return selected
 
 
-def scrape_news_profile(language: str, feeds: list[dict[str, str]] | None = None, top_count: int = 24) -> list[dict[str, Any]]:
+def scrape_news_profile(language: str, feeds: list[dict[str, str]] | None = None, top_count: int = 30) -> list[dict[str, Any]]:
     source_list = feeds or (DEFAULT_HI_FEEDS if language == "hi" else DEFAULT_EN_FEEDS)
     raw_items: list[dict[str, Any]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         futs = [pool.submit(fetch_single_feed, w) for w in source_list]
         for fut in concurrent.futures.as_completed(futs):
             try:
@@ -650,20 +787,46 @@ def scrape_news_profile(language: str, feeds: list[dict[str, str]] | None = None
                 pass
 
     ranked = score_and_cluster(raw_items, language=language)
-    global_ranked = [st for st in ranked if st.get("region") == "global"]
-    india_ranked = [st for st in ranked if st.get("region") != "global"]
+    masala_ranked = [st for st in ranked if st.get("topic_bucket") == "masala"]
+    news_ranked = [st for st in ranked if st.get("topic_bucket") != "masala"]
 
-    half = max(1, top_count // 2)
-    sel_global = _select_diverse_bucket(global_ranked, half)
-    sel_india = _select_diverse_bucket(india_ranked, top_count - len(sel_global))
+    # 60% masala / viral / drama + 40% big breaking news (India + Global mixed inside news)
+    masala_target = max(1, round(top_count * 0.60))
+    news_target = max(1, top_count - masala_target)
+    sel_masala = _select_diverse_bucket(masala_ranked, masala_target)
 
-    # Interleave global and india so top stories contain both right away
+    news_global = [st for st in news_ranked if st.get("region") == "global"]
+    news_india = [st for st in news_ranked if st.get("region") != "global"]
+    g_half = max(1, news_target // 2)
+    sel_news_g = _select_diverse_bucket(news_global, g_half)
+    sel_news_i = _select_diverse_bucket(news_india, max(0, news_target - len(sel_news_g)))
+    sel_news: list[dict[str, Any]] = []
+    for i in range(max(len(sel_news_g), len(sel_news_i))):
+        if i < len(sel_news_g):
+            sel_news.append(sel_news_g[i])
+        if i < len(sel_news_i):
+            sel_news.append(sel_news_i[i])
+
+    # Interleave 60/40 pattern: M, M, N, M, N
     selected: list[dict[str, Any]] = []
-    for i in range(max(len(sel_global), len(sel_india))):
-        if i < len(sel_global):
-            selected.append(sel_global[i])
-        if i < len(sel_india):
-            selected.append(sel_india[i])
+    mi = ni = 0
+    pattern = ("m", "m", "n", "m", "n")
+    step = 0
+    while len(selected) < top_count and (mi < len(sel_masala) or ni < len(sel_news)):
+        want = pattern[step % len(pattern)]
+        step += 1
+        if want == "m" and mi < len(sel_masala):
+            selected.append(sel_masala[mi])
+            mi += 1
+        elif want == "n" and ni < len(sel_news):
+            selected.append(sel_news[ni])
+            ni += 1
+        elif mi < len(sel_masala):
+            selected.append(sel_masala[mi])
+            mi += 1
+        elif ni < len(sel_news):
+            selected.append(sel_news[ni])
+            ni += 1
 
     if len(selected) < top_count:
         chosen_ids = {s["story_id"] for s in selected}
@@ -676,11 +839,12 @@ def scrape_news_profile(language: str, feeds: list[dict[str, str]] | None = None
 
     enrich_story_images(selected, max_fetch=len(selected))
     log.info(
-        "Scraped language=%s -> %d top stories (global=%d, india=%d, with_images=%d)",
+        "Scraped language=%s -> %d top stories (masala=%d, news=%d, global=%d, with_images=%d)",
         language,
         len(selected),
+        sum(1 for s in selected if s.get("topic_bucket") == "masala"),
+        sum(1 for s in selected if s.get("topic_bucket") != "masala"),
         sum(1 for s in selected if s.get("region") == "global"),
-        sum(1 for s in selected if s.get("region") == "india"),
         sum(1 for s in selected if s.get("image_url")),
     )
     return selected

@@ -25,7 +25,7 @@ on:
         required: false
         default: "true"
       template:
-        description: "Template (auto | morning_zennews | regular_news | tweet_news | style1_carousel | style2_carousel)"
+        description: "Template (auto | viral_tabloid | viral_vs_split | breaking_spotlight | morning_zennews | regular_news | tweet_news | style1_carousel | style2_carousel)"
         required: false
         default: "auto"
       scheduled:
@@ -62,8 +62,11 @@ jobs:
           BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@zennews.daily' }}
           BRAND_MARK: ${{ vars.BRAND_MARK || 'ZN' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.8-flash' }}
+          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
           HF_API_TOKEN: ${{ secrets.HF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
@@ -118,8 +121,11 @@ jobs:
           BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@zennews.daily' }}
           BRAND_MARK: ${{ vars.BRAND_MARK || 'ZN' }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.8-flash' }}
+          GEMINI_TEXT_MODEL: ${{ vars.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite' }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL || 'openrouter/free' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           META_APP_ID: ${{ secrets.META_APP_ID }}

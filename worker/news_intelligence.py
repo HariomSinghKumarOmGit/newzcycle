@@ -8,6 +8,32 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 CATEGORIES: dict[str, list[str]] = {
+    "bollywood_drama": [
+        "bollywood", "shah rukh", "srk", "salman", "deepika", "alia", "ranbir", "katrina",
+        "akshay", "hrithik", "prabhas", "allu arjun", "box office", "teaser", "trailer",
+        "first look", "movie", "film", "actor", "actress", "netflix", "hotstar", "jiohotstar",
+        "ott", "avengers", "marvel", "wedding", "divorce", "breakup", "comeback", "reunion",
+        "बॉलीवुड", "शाहरुख", "सलमान", "दीपिका", "आलिया", "रणबीर", "बॉक्स ऑफिस", "टीज़र",
+        "ट्रेलर", "फर्स्ट लुक", "फिल्म", "फ़िल्म", "मूवी", "शादी", "तलाक", "ब्रेकअप",
+    ],
+    "creator_viral": [
+        "bigg boss", "samay raina", "elvish", "munawar", "carryminati", "scout", "influencer",
+        "youtuber", "streamer", "creator", "meme", "viral video", "trolled", "roast", "unfollow",
+        "beef", "feud", "netizens", "diamond play", "reddit", "bollyblindsngossip", "trending in india",
+        "बिग बॉस", "एल्विश", "समय रैना", "मुनव्वर", "वायरल वीडियो", "ट्रोल", "मीम", "यूज़र्स",
+        "यूट्यूबर", "कंट्रोवर्सी", "ड्रामा", "गॉसिप",
+    ],
+    "cricket_drama": [
+        "virat", "kohli", "rohit sharma", "dhoni", "hardik", "ipl", "bcci", "cricket",
+        "t20", "odi", "test match", "wicket", "century", "six", "world cup", "smriti mandhana",
+        "विराट", "कोहली", "रोहित", "धोनी", "हार्दिक", "आईपीएल", "क्रिकेट", "बीसीसीआई",
+        "स्मृति मंधाना", "शतक", "विकेट",
+    ],
+    "pop_culture_trivia": [
+        "first time", "years ago", "do you know", "world record", "bizarre", "weird", "offbeat",
+        "nostalgia", "throwback", "unbelievable", "secret", "cameo", "history", "silent film",
+        "दिलचस्प", "अनसुना", "पहली बार", "साल बाद", "रिकॉर्ड", "कमाल",
+    ],
     "indian_politics": [
         "modi", "rahul", "bjp", "congress", "parliament", "lok sabha", "rajya sabha",
         "election", "ec", "supreme court", "cabinet", "pmo", "minister", "bill", "ordinance",
@@ -48,11 +74,17 @@ CATEGORIES: dict[str, list[str]] = {
     ],
 }
 
+MASALA_CATEGORIES: set[str] = {
+    "bollywood_drama", "creator_viral", "cricket_drama", "pop_culture_trivia",
+}
+
 RELIABLE_SOURCES: set[str] = {
     "reuters", "pti", "ani", "bbc", "associated press", "ap", "bloomberg", "financial times",
     "the hindu", "indian express", "livemint", "mint", "economic times", "business standard",
     "ndtv", "times of india", "hindustan times", "pib", "rbi", "sebi", "isro",
     "dainik bhaskar", "amar ujala", "dainik jagran", "navbharat times", "aaj tak",
+    "live hindustan", "news18", "bollywood hungama", "filmfare", "pinkvilla", "koimoi",
+    "india today", "google trends", "google news", "reddit", "cricinfo", "espncricinfo",
 }
 
 UNVERIFIED_CLAIM_MARKERS: tuple[str, ...] = (
@@ -204,8 +236,12 @@ def categorize_story(title: str, summary: str, language: str = "en") -> str:
 def verify_story_gate(story: dict[str, Any]) -> str:
     """Verification gate: unverified allegations/financial claims must not auto-publish."""
     text = f"{story.get('title', '')} {story.get('summary', '')}".lower()
+    is_masala = story.get("topic_bucket") == "masala"
+    hard_markers = ("scam", "fraud", "arrested", "insider trading", "stock tip", "guaranteed return", "घोटाला")
     if any(marker in text for marker in UNVERIFIED_CLAIM_MARKERS):
-        return "unverified"
+        # Allow mainstream entertainment gossip/buzz if attributed to reliable outlets & not financial/legal claims
+        if not (is_masala and not any(hm in text for hm in hard_markers)):
+            return "unverified"
 
     primary = str(story.get("primary_source") or "").lower()
     sources = [str(s).lower() for s in (story.get("sources") or [])]
@@ -217,36 +253,41 @@ def verify_story_gate(story: dict[str, Any]) -> str:
 
 
 def score_story(story: dict[str, Any], category: str, verification_status: str) -> tuple[int, dict[str, int]]:
-    """Score story 0-100: Importance(25) + Audience(25) + Freshness(20) + Reliability(20) + Explainer(10)."""
+    """Score story 0-100: Importance(25) + Audience/Drama(25) + Freshness(20) + Reliability(20) + Explainer/Share(10)."""
     title = str(story.get("title") or "")
     summary = str(story.get("summary") or "")
     text = f"{title} {summary}".lower()
 
-    # 1. Importance (0-25)
+    # 1. Importance / Viral Stakes (0-25)
     importance = 14
-    if any(k in text for k in ("breaking", "urgent", "rbi", "supreme court", "parliament", "budget", "war", "ब्रेकिंग")):
+    if any(k in text for k in (
+        "breaking", "urgent", "rbi", "supreme court", "parliament", "budget", "war",
+        "controversy", "breaks silence", "box office", "teaser", "first look", "viral",
+        "ब्रेकिंग", "विवाद", "बॉक्स ऑफिस", "टीज़र", "ट्रेलर", "फर्स्ट लुक", "वायरल", "चुप्पी तोड़ी",
+    )):
         importance = 23
-    elif category in ("geopolitics", "finance", "indian_politics"):
-        importance = 19
+    elif category in ("geopolitics", "finance", "indian_politics", "bollywood_drama", "creator_viral", "cricket_drama"):
+        importance = 20
 
-    # 2. Audience relevance (0-25)
+    # 2. Audience relevance & masala/clickability (0-25)
     psych = int(story.get("psychology_score") or 0)
-    audience = min(25, max(10, round(psych * 0.25))) if psych > 0 else 16
+    audience = min(25, max(12, round(psych * 0.25))) if psych > 0 else 16
 
     # 3. Freshness (0-20)
     age_label = str(story.get("age_label") or "Recent").lower()
-    if any(k in age_label for k in ("just", "min", "1h", "2h", "recent")):
+    if any(k in age_label for k in ("just", "min", "m ago", "1h", "2h", "recent")):
         freshness = 18
     elif any(k in age_label for k in ("3h", "4h", "5h", "6h", "today")):
         freshness = 14
     else:
-        freshness = 9
+        freshness = 10
 
     # 4. Source reliability (0-20)
     reliability = 18 if verification_status == "verified" else 8
 
-    # 5. Explainer potential (0-10)
-    explainer = 8 if len(summary) >= 80 or category in ("finance", "fintech", "geopolitics", "technology") else 5
+    # 5. Explainer / Shareability potential (0-10)
+    has_numbers_or_vs = bool(re.search(r"\b(vs|versus|crore|lakh|day \d|\d{4})\b|₹|करोड़|लाख|बनाम", text))
+    explainer = 9 if (has_numbers_or_vs or len(summary) >= 80 or category in ("finance", "fintech", "geopolitics", "technology", "bollywood_drama", "creator_viral")) else 6
 
     total = max(0, min(100, importance + audience + freshness + reliability + explainer))
     breakdown = {

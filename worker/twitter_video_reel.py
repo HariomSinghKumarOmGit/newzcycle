@@ -23,15 +23,16 @@ from post_renderer import GOOGLE_FONTS_LINK, StudioRenderer
 
 log = logging.getLogger("ignews.twitter_reel")
 
-# Curated high-signal X/Twitter handles per language (political, breaking, and viral video accounts)
+# Curated high-signal X/Twitter handles per language (60% pop-culture/Bollywood/cricket/viral + 40% breaking)
 TWITTER_HANDLES: dict[str, list[str]] = {
     "en": [
-        "ANI", "PTI_News", "TimesNow", "IndiaToday", "ndtv",
-        "CNNnews18", "WIONews", "Reuters", "BBCWorld",
+        "PopCrave", "CultureCrave", "DiscussFilm", "pinkvilla", "Bollyhungama",
+        "taran_adarsh", "CricCrazyJohns", "mufaddal_vohra",
+        "ANI", "PTI_News", "TimesNow", "IndiaToday", "WIONews",
     ],
     "hi": [
-        "aajtak", "ABPNews", "News18India", "ZeeNews", "TV9Bharatvarsh",
-        "Republic_Bharat", "News24tvchannel", "AHindinews", "Live_Hindustan",
+        "Bollyhungama", "Live_Hindustan", "DainikBhaskar", "aajtak",
+        "ABPNews", "News18India", "ZeeNews", "AHindinews",
     ],
 }
 
@@ -465,8 +466,20 @@ def _build_twitter_reel_overlay_html(
             f"</body></html>"
         )
 
-    # Non-9:16 layout (landscape 16:9, 4:3, square 1:1): clean Tweet Card above framed video,
-    # top-right ZENNEWS logo only (no top-left Viral tag).
+    # Non-9:16 layout (landscape 16:9, 4:3, square 1:1): @thedearcrush-inspired pure-black canvas
+    # with bold white+yellow curiosity hook centered right above the crisp clip + subtle watermark.
+    hook_sz = 44 if hlen <= 58 else (38 if hlen <= 92 else 34)
+    hook_words = clean_head.split()
+    if len(hook_words) >= 5:
+        mid = len(hook_words) // 2
+        hook_html = (
+            f"{html.escape(' '.join(hook_words[:mid]))} "
+            f'<span class="yh">{html.escape(" ".join(hook_words[mid:]))}</span>'
+        )
+    else:
+        hook_html = html.escape(clean_head)
+    brand_upper = html.escape((brand_name or "ZENNEWS").strip().upper())
+
     css = f"""
       * {{ box-sizing: border-box; margin: 0; padding: 0; }}
       html, body {{
@@ -475,169 +488,66 @@ def _build_twitter_reel_overlay_html(
         overflow: hidden;
         position: relative;
         background: transparent;
-        font-family: 'Inter', 'Noto Sans Devanagari', sans-serif;
+        font-family: 'Inter', 'Montserrat', 'Noto Sans Devanagari', sans-serif;
       }}
-      .top-scrim {{
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 410px;
-        background: linear-gradient(180deg, rgba(8,10,16,0.92) 0%, rgba(8,10,16,0.68) 46%, rgba(8,10,16,0.0) 100%);
-        pointer-events: none;
-      }}
-      .bot-scrim {{
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 420px;
-        background: linear-gradient(0deg, rgba(8,10,16,0.94) 0%, rgba(8,10,16,0.74) 50%, rgba(8,10,16,0.0) 100%);
-        pointer-events: none;
+      .top-accent {{
+        position: absolute; top: 0; left: 0; right: 0; height: 10px;
+        background: #F5E628; z-index: 4;
       }}
       .safe {{
         position: absolute;
-        top: 196px;
-        bottom: 342px;
-        left: 56px;
-        right: 56px;
+        top: 250px;
+        bottom: 290px;
+        left: 36px;
+        right: 36px;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
+        justify-content: center;
+        align-items: center;
+        gap: 28px;
         z-index: 2;
       }}
-      .topbar {{
-        display: flex;
-        justify-content: flex-end;
-        align-items: center;
-      }}
-      .bmark {{
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-      }}
-      .btop {{
-        display: flex;
-        align-items: center;
-        gap: 7px;
-      }}
-      .bsm {{
-        font-family: 'Montserrat', sans-serif;
-        font-size: 15px;
-        font-weight: 800;
-        letter-spacing: 0.22em;
-        color: #FACC15;
-      }}
-      .hi-pill {{
-        background: #E11D48;
-        color: #FFFFFF;
-        font-family: 'Noto Sans Devanagari', sans-serif;
-        font-size: 12px;
-        font-weight: 800;
-        padding: 2px 7px;
-        border-radius: 5px;
-        letter-spacing: 0.04em;
-      }}
-      .bbg {{
-        font-family: 'Playfair Display', Georgia, serif;
-        font-size: 38px;
-        font-weight: 900;
-        line-height: 0.96;
-        color: #FFFFFF;
-        border-bottom: 4px solid #E11D48;
-        padding-bottom: 4px;
-      }}
-      .stage {{
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: center;
-        gap: 22px;
-      }}
-      .tweet-card {{
+      .hook-wrap {{
         width: 100%;
-        background: rgba(255, 255, 255, 0.97);
-        border-radius: 22px;
-        padding: 24px 30px 26px;
-        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
-        position: relative;
-        overflow: hidden;
-      }}
-      .accent-bar {{
-        position: absolute;
-        top: 0;
-        right: 0;
-        width: 38%;
-        height: 7px;
-        background: linear-gradient(90deg, #E11D48 0%, #F59E0B 100%);
-      }}
-      .t-head {{
+        padding: 0 24px;
+        text-align: center;
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-      }}
-      .t-author {{
-        display: flex;
+        flex-direction: column;
         align-items: center;
         gap: 14px;
-        min-width: 0;
       }}
-      .avatar {{
-        width: 52px;
-        height: 52px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #0F172A 0%, #334155 100%);
+      .hook-pill {{
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: #C8102E;
         color: #FFFFFF;
-        font-family: 'Montserrat', sans-serif;
-        font-size: 22px;
-        font-weight: 800;
+        font-family: 'Oswald', 'Noto Sans Devanagari', sans-serif;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        padding: 5px 18px;
+        border-radius: 999px;
+      }}
+      .hook-title {{
+        font-size: {hook_sz}px;
+        font-weight: 900;
+        line-height: {"1.26" if is_hi else "1.16"};
+        letter-spacing: -0.02em;
+        color: #FFFFFF;
+        text-wrap: balance;
+      }}
+      .hook-title .yh {{ color: #F5E628; }}
+      .video-wrap {{
+        position: relative;
         display: flex;
         align-items: center;
         justify-content: center;
-        border: 2px solid #E2E8F0;
-        flex-shrink: 0;
-      }}
-      .handle-row {{
-        display: flex;
-        align-items: center;
-        gap: 7px;
-      }}
-      .handle {{
-        font-size: 24px;
-        font-weight: 800;
-        color: #0F172A;
-        letter-spacing: -0.01em;
-      }}
-      .sub-meta {{
-        font-size: 17px;
-        font-weight: 600;
-        color: #64748B;
-        margin-top: 2px;
-      }}
-      .x-mark {{
-        width: 26px;
-        height: 26px;
-        color: #0F172A;
-        opacity: 0.85;
-        flex-shrink: 0;
-      }}
-      .t-body {{
-        margin-top: 15px;
-        font-size: {head_sz}px;
-        font-weight: 700;
-        line-height: {"1.40" if is_hi else "1.30"};
-        color: #0F172A;
-        display: -webkit-box;
-        -webkit-line-clamp: 3;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
       }}
       #video-slot {{
         width: {slot_w}px;
         height: {slot_h}px;
-        border-radius: 24px;
+        border-radius: 18px;
         background: transparent;
         position: relative;
         flex-shrink: 0;
@@ -646,25 +556,37 @@ def _build_twitter_reel_overlay_html(
         content: "";
         position: absolute;
         inset: -2px;
-        border-radius: 26px;
-        border: 2.5px solid rgba(255, 255, 255, 0.30);
-        box-shadow: 0 26px 68px rgba(0, 0, 0, 0.58);
+        border-radius: 20px;
+        border: 2px solid rgba(255, 255, 255, 0.18);
         pointer-events: none;
       }}
+      .clip-wm {{
+        position: absolute;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-family: 'Montserrat', sans-serif;
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: 0.24em;
+        color: rgba(255, 255, 255, 0.72);
+        text-shadow: 0 2px 10px rgba(0,0,0,0.9);
+        white-space: nowrap;
+      }}
       .botbar {{
+        width: 100%;
+        max-width: {slot_w}px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         gap: 12px;
-        padding: 13px 22px;
-        border-radius: 16px;
-        background: rgba(15, 20, 30, 0.80);
-        border: 1px solid rgba(255, 255, 255, 0.16);
+        padding: 12px 18px;
+        border-top: 2px solid rgba(245, 230, 40, 0.45);
         font-size: 20px;
       }}
       .via-gold {{
-        color: #FACC15;
-        font-weight: 700;
+        color: #F5E628;
+        font-weight: 800;
       }}
       .via-sub {{
         color: #CBD5E1;
@@ -672,7 +594,7 @@ def _build_twitter_reel_overlay_html(
       }}
       .cta-txt {{
         color: #FFFFFF;
-        font-weight: 700;
+        font-weight: 800;
         white-space: nowrap;
       }}
     """
@@ -680,28 +602,15 @@ def _build_twitter_reel_overlay_html(
     return (
         f'<!DOCTYPE html><html lang="{html.escape(language)}"><head><meta charset="UTF-8" />'
         f"{GOOGLE_FONTS_LINK}<style>{css}</style></head><body>"
-        f'<div class="top-scrim"></div><div class="bot-scrim"></div>'
+        f'<div class="top-accent"></div>'
         f'<div class="safe">'
-        f'  <div class="topbar">'
-        f'    <div class="bmark"><div class="btop"><span class="bsm">{html.escape(b_top)}</span>{hi_badge}</div>'
-        f'    <div class="bbg">{html.escape(b_bot)}</div></div>'
+        f'  <div class="hook-wrap">'
+        f'    <div class="hook-pill">@{html.escape(clean_handle)} {hi_badge}</div>'
+        f'    <div class="hook-title">{hook_html}</div>'
         f'  </div>'
-        f'  <div class="stage">'
-        f'    <div class="tweet-card">'
-        f'      <div class="accent-bar"></div>'
-        f'      <div class="t-head">'
-        f'        <div class="t-author">'
-        f'          <div class="avatar">{html.escape(avatar_char)}</div>'
-        f'          <div>'
-        f'            <div class="handle-row"><span class="handle">@{html.escape(clean_handle)}</span>{verified_svg}</div>'
-        f'            <div class="sub-meta">{html.escape(sub_meta)}</div>'
-        f'          </div>'
-        f'        </div>'
-        f'        <div class="x-mark">{x_svg}</div>'
-        f'      </div>'
-        f'      <div class="t-body">{html.escape(clean_head)}</div>'
-        f'    </div>'
+        f'  <div class="video-wrap">'
         f'    <div id="video-slot"></div>'
+        f'    <div class="clip-wm">— {brand_upper} —</div>'
         f'  </div>'
         f'  <div class="botbar">'
         f'    <div><span class="via-gold">{html.escape(via_text)}</span><span class="via-sub">{html.escape(via_sub)}</span></div>'
@@ -960,15 +869,27 @@ _SHOCK_OUTRAGE_KEYWORDS = (
 )
 
 
+_MASALA_KEYWORDS = (
+    "bollywood", "srk", "shah rukh", "salman", "deepika", "alia", "ranbir", "prabhas",
+    "bigg boss", "samay raina", "elvish", "munawar", "trailer", "teaser", "first look",
+    "box office", "movie", "film", "meme", "funny", "roast", "troll", "cricket",
+    "virat", "kohli", "rohit", "dhoni", "ipl", "concert", "song", "ott", "netflix",
+    "बॉलीवुड", "शाहरुख", "सलमान", "बिग बॉस", "विराट", "कोहली", "आईपीएल", "टीज़र",
+    "ट्रेलर", "मूवी", "फिल्म", "बॉक्स ऑफिस", "मीम", "ट्रोल",
+)
+
+
 def _score_twitter_candidate(title: str, handle: str, language: str) -> int:
-    """Score X video candidates higher for famous political news and shocking/outrageous clips."""
+    """Score X video candidates higher for masala/drama/pop-culture + shocking/breaking clips."""
     text = f" {(title or '').lower()} "
     score = 76
+    masala_hits = sum(1 for kw in _MASALA_KEYWORDS if kw in text)
     pol_hits = sum(1 for kw in _POLITICAL_KEYWORDS if kw in text)
     shock_hits = sum(1 for kw in _SHOCK_OUTRAGE_KEYWORDS if kw in text)
-    score += min(12, pol_hits * 4)
+    score += min(14, masala_hits * 5)
+    score += min(10, pol_hits * 3)
     score += min(12, shock_hits * 4)
-    if pol_hits > 0 and shock_hits > 0:
+    if (masala_hits > 0 or pol_hits > 0) and shock_hits > 0:
         score += 4
     known_handles = {h.lower() for h in TWITTER_HANDLES.get(language, [])}
     if (handle or "").lower() in known_handles:
@@ -977,24 +898,24 @@ def _score_twitter_candidate(title: str, handle: str, language: str) -> int:
 
 
 def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[dict[str, Any]]:
-    """Fetch high-engagement political, shocking & viral video tweet candidates via Google News RSS + Nitter."""
+    """Fetch 60% masala/drama/Bollywood/cricket/viral + 40% breaking political video tweets."""
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     pool_limit = max(limit * 3, 24)
 
     queries = (
         [
+            "site:x.com+(bollywood+OR+SRK+OR+Salman+OR+Deepika+OR+%22Bigg+Boss%22+OR+teaser+OR+trailer)+(video+OR+viral+OR+reaction)",
+            "site:x.com+(Samay+Raina+OR+meme+OR+roast+OR+controversy+OR+Kohli+OR+Dhoni+OR+IPL)+(video+OR+viral+OR+clip)",
+            "site:x.com+%22viral+video%22+OR+%22caught+on+camera%22+OR+%22Wait+for+the+end%22+India",
             "site:x.com+(parliament+OR+Modi+OR+Trump+OR+minister+OR+election)+(video+OR+viral+OR+clash+OR+slams)",
-            "site:x.com+(shocking+OR+outrage+OR+outrageous+OR+chaos+OR+exposed)+(video+OR+caught+on+camera)",
-            "site:x.com+%22viral+video%22+OR+%22caught+on+camera%22+OR+%22heated+debate%22",
-            "site:x.com+%23ViralVideo+OR+%23TrendingNow+OR+%23Viral+politics+OR+news",
         ]
         if language == "en"
         else [
-            "site:x.com+(%E0%A4%AE%E0%A5%8B%E0%A4%A6%E0%A5%80+OR+%E0%A4%B0%E0%A4%BE%E0%A4%B9%E0%A5%81%E0%A4%B2+OR+%E0%A4%B8%E0%A4%82%E0%A4%B8%E0%A4%A6+OR+%E0%A4%B8%E0%A4%B0%E0%A4%95%E0%A4%BE%E0%A4%B0)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2)",
-            "site:x.com+(%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2+OR+%E0%A4%9A%E0%A5%8C%E0%A4%82%E0%A4%95%E0%A4%BE%E0%A4%A8%E0%A5%87+OR+%E0%A4%AD%E0%A4%A1%E0%A4%BC%E0%A4%95%E0%A5%87)+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
+            "site:x.com+(%E0%A4%AC%E0%A5%89%E0%A4%B2%E0%A5%80%E0%A4%B5%E0%A5%81%E0%A4%A1+OR+%E0%A4%B6%E0%A4%BE%E0%A4%B9%E0%A4%B0%E0%A5%81%E0%A4%96+OR+%E0%A4%B8%E0%A4%B2%E0%A4%AE%E0%A4%BE%E0%A4%A8+OR+%E0%A4%AC%E0%A4%BF%E0%A4%97+%E0%A4%AC%E0%A5%89%E0%A4%B8)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2)",
+            "site:x.com+(%E0%A4%B5%E0%A4%BF%E0%A4%B0%E0%A4%BE%E0%A4%9F+OR+%E0%A4%A7%E0%A5%8B%E0%A4%A8%E0%A5%80+OR+%E0%A4%86%E0%A4%88%E0%A4%AA%E0%A5%80%E0%A4%8F%E0%A4%B2+OR+%E0%A4%AE%E0%A5%80%E0%A4%AE)+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
             "site:x.com+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
-            "site:x.com+%23ViralVideo+OR+%23Trending+india+hindi",
+            "site:x.com+(%E0%A4%AE%E0%A5%8B%E0%A4%A6%E0%A5%80+OR+%E0%A4%B0%E0%A4%BE%E0%A4%B9%E0%A5%81%E0%A4%B2+OR+%E0%A4%B8%E0%A4%82%E0%A4%B8%E0%A4%A6+OR+%E0%A4%B8%E0%A4%B0%E0%A4%95%E0%A4%BE%E0%A4%B0)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2)",
         ]
     )
     hl = "hi-IN" if language == "hi" else "en-IN"
@@ -1143,15 +1064,42 @@ def build_branded_twitter_reel(
         )
         _create_rounded_mask_png(mask_png, fg_w, fg_h, radius=26 if is_tall else 24)
 
-        filter_complex = (
-            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-            "crop=1080:1920,boxblur=28:3,eq=brightness=-0.16:saturation=0.82[bg];"
-            f"[0:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},format=rgba[fg];"
-            "[2:v]format=gray[mask];"
-            "[fg][mask]alphamerge[fg_round];"
-            f"[bg][fg_round]overlay={fg_x}:{fg_y}:shortest=1[comp];"
-            "[comp][1:v]overlay=0:0:shortest=1[outv]"
-        )
+        if is_tall:
+            bg_src = (
+                "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+                "crop=1080:1920,boxblur=28:3,eq=brightness=-0.16:saturation=0.82[bg];"
+            )
+            filter_complex = (
+                bg_src
+                + f"[0:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},format=rgba[fg];"
+                "[2:v]format=gray[mask];"
+                "[fg][mask]alphamerge[fg_round];"
+                f"[bg][fg_round]overlay={fg_x}:{fg_y}:shortest=1[comp];"
+                "[comp][1:v]overlay=0:0:shortest=1[outv]"
+            )
+        else:
+            # @thedearcrush-style pure black canvas for landscape/square clips (bounded to clip duration)
+            clip_dur = float(max_duration_sec)
+            try:
+                ffp = shutil.which("ffprobe")
+                if ffp:
+                    pr = subprocess.run(
+                        [ffp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(raw_video)],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    val = float((pr.stdout or "").strip() or 0.0)
+                    if val > 0.2:
+                        clip_dur = min(float(max_duration_sec), val)
+            except Exception:
+                pass
+            filter_complex = (
+                f"color=c=black:s=1080x1920:r=30:d={clip_dur:.3f}[bg];"
+                f"[0:v]scale={fg_w}:{fg_h}:force_original_aspect_ratio=increase,crop={fg_w}:{fg_h},format=rgba[fg];"
+                "[2:v]format=gray[mask];"
+                "[fg][mask]alphamerge[fg_round];"
+                f"[bg][fg_round]overlay={fg_x}:{fg_y}:shortest=1[comp];"
+                "[comp][1:v]overlay=0:0:shortest=1[outv]"
+            )
 
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -1369,7 +1317,10 @@ def ingest_twitter_reels_to_queue(
                 cand["verification_status"] = "verified"
                 store.upsert_story(cand)
 
-                caption = f"{cand['title']}\n\nVia @{cand['handle']} on X\n#ZENNEWS #Viral #Trending #News"
+                if lang == "hi":
+                    caption = f"{cand['title']} 👀\n\nअपने ग्रुप चैट में भेज दो और कमेंट में राय बताओ 🔥\n\nVia @{cand['handle']} on X\n#TrendingIndia #ViralVideo #HindiNews #BollywoodMasala #ZenNews"
+                else:
+                    caption = f"{cand['title']} 👀\n\nSend This To Your Group Chat & Drop Your Take Below 🔥\n\nVia @{cand['handle']} on X\n#ViralVideo #TrendingIndia #PopCulture #IndiaBuzz #ZenNews"
                 store.enqueue_post({
                     "story_id": sid,
                     "language": lang,

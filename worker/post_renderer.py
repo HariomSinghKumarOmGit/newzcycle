@@ -37,6 +37,8 @@ from config import Settings
 log = logging.getLogger("ignews.renderer")
 
 SINGLE_TEMPLATES = (
+    "viral_tabloid",
+    "viral_vs_split",
     "morning_zennews",
     "regular_news",
     "tweet_news",
@@ -245,7 +247,7 @@ def _build_regular_news(ctx: dict[str, Any], is_carousel_cover: bool = False) ->
     ]
     meaningful = [w for w in full_head_words if len(w) > 1 and w.lower() not in _line3_skip]
     if len(k_parts) > 1 and meaningful:
-        t3_raw = " ".join(meaningful[:2])
+        t3_raw = " ".join(meaningful[:1])
     else:
         t3_raw = "बड़ी खबर" if is_hi else str(datetime.now().year)
     t1, t2, t3 = _esc(t1_raw), _esc(t2_raw), _esc(t3_raw)
@@ -356,6 +358,312 @@ def _build_tweet_news(ctx: dict[str, Any]) -> str:
           <div class="cbar"></div>
           <div class="qtxt">“{quote}”</div>
           <div class="arow"><span class="aname">{author}</span><span class="ahandle">{handle}</span></div>
+        </div>
+      </div>
+    """
+    return _wrap_html(ctx["lang"], w, h, css, body)
+
+
+def _apply_inline_highlight(
+    raw_text: str,
+    phrases: list[str] | str,
+    span_class: str,
+) -> str:
+    """Safely HTML-escape text while wrapping 1-2 exact trigger phrases in a highlight span."""
+    text = str(raw_text or "")
+    if not text:
+        return ""
+    targets = [phrases] if isinstance(phrases, str) else list(phrases or [])
+    clean_targets = [str(p).strip() for p in targets if str(p or "").strip()]
+    if not clean_targets:
+        return _esc(text)
+    escaped_parts = [re.escape(p) for p in sorted(clean_targets, key=len, reverse=True)]
+    pat = re.compile("(" + "|".join(escaped_parts) + ")", re.IGNORECASE)
+    out: list[str] = []
+    pos = 0
+    used = 0
+    for m in pat.finditer(text):
+        if used >= 2:
+            break
+        out.append(_esc(text[pos : m.start()]))
+        out.append(f'<span class="{span_class}">{_esc(m.group(0))}</span>')
+        pos = m.end()
+        used += 1
+    out.append(_esc(text[pos:]))
+    return "".join(out)
+
+
+def _brand_pill_label(brand_name: str) -> str:
+    raw = (brand_name or "ZENNEWS").strip().upper()
+    return raw[:14]
+
+
+def _viral_card_geometry(w: int, h: int) -> tuple[int, int, int]:
+    """Return (card_top, card_height, font_scale) keeping the card 3:4 grid-safe on 9:16."""
+    if h >= 1700:
+        # 1080x1440 centered vertically inside 1080x1920 => fills IG's 3:4 profile grid edge-to-edge!
+        return (h - 1440) // 2, 1440, 1.0
+    if h >= 1300:
+        return 0, h, 0.94
+    return 0, h, 0.78
+
+
+def _build_viral_tabloid(ctx: dict[str, Any]) -> str:
+    """@thedearcrush-inspired Yellow + Crimson + Black 3:4 grid-safe viral news/masala card."""
+    w, h = ctx["width"], ctx["height"]
+    is_hi = ctx["is_hi"]
+    card_top, card_h, fs = _viral_card_geometry(w, h)
+
+    headline = str(ctx.get("card_headline") or f"{ctx['h_top']} {ctx['h_hi']}".strip())
+    emoji = str(ctx.get("card_emoji") or "").strip()
+    if emoji and emoji not in headline:
+        head_html = f"{_apply_inline_highlight(headline, ctx.get('highlight_words') or [], 'rh')} {html.escape(emoji)}"
+    else:
+        head_html = _apply_inline_highlight(headline, ctx.get("highlight_words") or [], "rh")
+
+    hlen = len(headline)
+    if is_hi:
+        head_sz = int((46 if hlen > 95 else (52 if hlen > 62 else 58)) * fs)
+    else:
+        head_sz = int((44 if hlen > 95 else (51 if hlen > 64 else 58)) * fs)
+
+    bot_text = str(ctx.get("bottom_bar_text") or ctx["sub"] or "")
+    bot_hl = str(ctx.get("bottom_highlight") or "")
+    bot_html = _apply_inline_highlight(bot_text, bot_hl, "yh")
+    bot_sz = int((31 if len(bot_text) > 105 else 35) * fs)
+
+    img = ctx["hero_photo"]
+    brand_pill = _esc(_brand_pill_label(ctx["brand_name"]))
+    kicker_raw = str(ctx.get("kicker") or "").replace("•", "·").strip()
+    kicker_esc = _esc(kicker_raw)
+    pill_bg = "#C8102E" if ctx["pillar"] in ("breaking", "politics", "drama") else "#0A0A0A"
+    handle_esc = _esc(ctx["brand_handle"])
+
+    css = f"""
+      body {{ background:#000000; font-family:'Inter','Montserrat','Noto Sans Devanagari',sans-serif; color:#FFFFFF; }}
+      .card {{
+        position:absolute; left:0; top:{card_top}px; width:{w}px; height:{card_h}px;
+        display:flex; flex-direction:column; overflow:hidden; background:#0A0A0A;
+      }}
+      .top-banner {{
+        position:relative; background:#F5E628; color:#0A0A0A;
+        padding:{int(46*fs)}px {int(46*fs)}px {int(36*fs)}px;
+        display:flex; align-items:center; justify-content:center; text-align:center;
+        min-height:{int(255*fs)}px; z-index:4;
+      }}
+      .brand-pill {{
+        position:absolute; top:{int(-14*fs)}px; right:{int(28*fs)}px;
+        background:#FFFFFF; color:#0A0A0A;
+        font-family:'Montserrat',sans-serif; font-size:{int(20*fs)}px; font-weight:900;
+        letter-spacing:0.10em; padding:{int(16*fs)}px {int(24*fs)}px {int(9*fs)}px;
+        border-radius:0 0 12px 12px; transform:rotate(-2deg);
+        box-shadow:0 8px 20px rgba(0,0,0,0.28); z-index:6;
+      }}
+      .head {{
+        font-size:{head_sz}px; font-weight:900;
+        line-height:{"1.28" if is_hi else "1.14"}; letter-spacing:{"0" if is_hi else "-0.02em"};
+        text-wrap:balance; max-width:98%;
+      }}
+      .rh {{ color:#C8102E; }}
+      .media-stage {{
+        position:relative; flex:1; width:100%; overflow:hidden; background:#111111;
+      }}
+      .media-stage img {{
+        width:100%; height:100%; object-fit:cover; object-position:center 20%;
+        filter:contrast(1.06) saturate(1.06);
+      }}
+      .media-scrim {{
+        position:absolute; inset:0;
+        background:linear-gradient(180deg, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0) 60%, rgba(10,10,10,0.72) 100%);
+      }}
+      .topic-tag {{
+        position:absolute; left:{int(30*fs)}px; bottom:{int(24*fs)}px;
+        background:{pill_bg}; color:#FFFFFF;
+        font-family:'Oswald','Noto Sans Devanagari',sans-serif;
+        font-size:{int(22*fs)}px; font-weight:700; letter-spacing:0.07em; text-transform:uppercase;
+        padding:{int(7*fs)}px {int(18*fs)}px; border-radius:999px;
+        border:2px solid rgba(255,255,255,0.24);
+        box-shadow:0 8px 20px rgba(0,0,0,0.45);
+      }}
+      .bot-bar {{
+        background:#0A0A0A; color:#FFFFFF;
+        padding:{int(34*fs)}px {int(46*fs)}px {int(18*fs)}px;
+        text-align:center; border-top:4px solid #F5E628; z-index:4;
+      }}
+      .bot-copy {{
+        font-size:{bot_sz}px; font-weight:800; line-height:{"1.38" if is_hi else "1.28"};
+        letter-spacing:-0.01em; color:#FFFFFF; margin-bottom:{int(22*fs)}px;
+      }}
+      .yh {{ color:#F5E628; }}
+      .footer {{
+        display:flex; justify-content:space-between; align-items:center;
+        padding-top:{int(10*fs)}px; border-top:1px solid rgba(255,255,255,0.16);
+        font-family:'Montserrat',sans-serif; font-size:{int(17*fs)}px; font-weight:800;
+        letter-spacing:0.12em; text-transform:uppercase; color:rgba(255,255,255,0.72);
+      }}
+      .wm {{ color:#F5E628; letter-spacing:0.18em; }}
+    """
+
+    media_el = f'<img src="{img}" alt="" />' if img else ""
+    body = f"""
+      <div class="card">
+        <div class="top-banner">
+          <div class="brand-pill">{brand_pill}</div>
+          <div class="head">{head_html}</div>
+        </div>
+        <div class="media-stage">
+          {media_el}
+          <div class="media-scrim"></div>
+          <div class="topic-tag">{kicker_esc}</div>
+        </div>
+        <div class="bot-bar">
+          <div class="bot-copy">{bot_html}</div>
+          <div class="footer"><span>{handle_esc}</span><span class="wm">{brand_pill}</span></div>
+        </div>
+      </div>
+    """
+    return _wrap_html(ctx["lang"], w, h, css, body)
+
+
+def _build_viral_vs_split(ctx: dict[str, Any]) -> str:
+    """@thedearcrush-inspired 2-Photo Split Comparison / Stat-Callout 3:4 grid-safe card."""
+    w, h = ctx["width"], ctx["height"]
+    is_hi = ctx["is_hi"]
+    card_top, card_h, fs = _viral_card_geometry(w, h)
+
+    headline = str(ctx.get("card_headline") or f"{ctx['h_top']} {ctx['h_hi']}".strip())
+    emoji = str(ctx.get("card_emoji") or "").strip()
+    if emoji and emoji not in headline:
+        head_html = f"{_apply_inline_highlight(headline, ctx.get('highlight_words') or [], 'rh')} {html.escape(emoji)}"
+    else:
+        head_html = _apply_inline_highlight(headline, ctx.get("highlight_words") or [], "rh")
+
+    hlen = len(headline)
+    if is_hi:
+        head_sz = int((44 if hlen > 95 else (50 if hlen > 62 else 56)) * fs)
+    else:
+        head_sz = int((42 if hlen > 95 else (49 if hlen > 64 else 56)) * fs)
+
+    img1 = ctx["hero_photo"]
+    img2 = ctx["second_photo"] if (ctx["second_photo"] and ctx["second_photo"] != img1) else img1
+    l_label = _esc(ctx.get("compare_left_label") or ("पहले" if is_hi else "PART 1"))
+    l_stat = _esc(ctx.get("compare_left_stat") or "")
+    r_label = _esc(ctx.get("compare_right_label") or ("अब" if is_hi else "UPDATE"))
+    r_stat = _esc(ctx.get("compare_right_stat") or "")
+    show_vs = bool(ctx.get("is_comparison"))
+
+    bot_text = str(ctx.get("bottom_bar_text") or ctx["sub"] or "")
+    bot_hl = str(ctx.get("bottom_highlight") or "")
+    bot_html = _apply_inline_highlight(bot_text, bot_hl, "yh")
+    bot_sz = int((29 if len(bot_text) > 105 else 33) * fs)
+
+    brand_pill = _esc(_brand_pill_label(ctx["brand_name"]))
+    handle_esc = _esc(ctx["brand_handle"])
+
+    css = f"""
+      body {{ background:#000000; font-family:'Inter','Montserrat','Noto Sans Devanagari',sans-serif; color:#FFFFFF; }}
+      .card {{
+        position:absolute; left:0; top:{card_top}px; width:{w}px; height:{card_h}px;
+        display:flex; flex-direction:column; overflow:hidden; background:#0A0A0A;
+      }}
+      .top-banner {{
+        position:relative; background:#F5E628; color:#0A0A0A;
+        padding:{int(44*fs)}px {int(42*fs)}px {int(32*fs)}px;
+        display:flex; align-items:center; justify-content:center; text-align:center;
+        min-height:{int(240*fs)}px; z-index:4;
+      }}
+      .brand-pill {{
+        position:absolute; top:{int(-14*fs)}px; right:{int(28*fs)}px;
+        background:#FFFFFF; color:#0A0A0A;
+        font-family:'Montserrat',sans-serif; font-size:{int(20*fs)}px; font-weight:900;
+        letter-spacing:0.10em; padding:{int(16*fs)}px {int(24*fs)}px {int(9*fs)}px;
+        border-radius:0 0 12px 12px; transform:rotate(-2deg);
+        box-shadow:0 8px 20px rgba(0,0,0,0.28); z-index:6;
+      }}
+      .head {{
+        font-size:{head_sz}px; font-weight:900;
+        line-height:{"1.28" if is_hi else "1.14"}; letter-spacing:{"0" if is_hi else "-0.02em"};
+      }}
+      .rh {{ color:#C8102E; }}
+      .split-stage {{
+        position:relative; flex:1; display:grid; grid-template-columns:1fr 1fr; gap:6px;
+        background:#000000; overflow:hidden;
+      }}
+      .half {{ position:relative; overflow:hidden; background:#141414; }}
+      .half img {{ width:100%; height:100%; object-fit:cover; object-position:center 22%; filter:contrast(1.06) saturate(1.08); }}
+      .hscrim {{
+        position:absolute; inset:0;
+        background:linear-gradient(180deg, rgba(0,0,0,0.04) 0%, rgba(0,0,0,0.10) 48%, rgba(0,0,0,0.88) 100%);
+      }}
+      .hmeta {{
+        position:absolute; left:0; right:0; bottom:{int(30*fs)}px;
+        display:flex; flex-direction:column; align-items:center; text-align:center; gap:{int(10*fs)}px;
+        padding:0 {int(16*fs)}px; z-index:3;
+      }}
+      .pill-red {{
+        display:inline-block; background:#B81123; color:#FFFFFF;
+        font-family:'Oswald','Noto Sans Devanagari',sans-serif;
+        font-size:{int(24*fs)}px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase;
+        padding:{int(6*fs)}px {int(22*fs)}px; border-radius:999px;
+        box-shadow:0 6px 16px rgba(0,0,0,0.45);
+      }}
+      .stat-yellow {{
+        font-family:'Montserrat','Noto Sans Devanagari',sans-serif;
+        font-size:{int(42*fs)}px; font-weight:900; color:#F5E628;
+        text-shadow:0 4px 18px rgba(0,0,0,0.85); line-height:1.05;
+      }}
+      .vs-badge {{
+        position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+        width:{int(76*fs)}px; height:{int(76*fs)}px; border-radius:50%;
+        background:#F5E628; color:#0A0A0A; border:5px solid #0A0A0A;
+        display:flex; align-items:center; justify-content:center;
+        font-family:'Oswald',sans-serif; font-size:{int(30*fs)}px; font-weight:700;
+        box-shadow:0 10px 28px rgba(0,0,0,0.55); z-index:5;
+      }}
+      .bot-bar {{
+        background:#0A0A0A; color:#FFFFFF;
+        padding:{int(28*fs)}px {int(42*fs)}px {int(16*fs)}px;
+        text-align:center; border-top:4px solid #F5E628; z-index:4;
+      }}
+      .bot-copy {{
+        font-size:{bot_sz}px; font-weight:800; line-height:{"1.38" if is_hi else "1.28"};
+        margin-bottom:{int(18*fs)}px;
+      }}
+      .yh {{ color:#F5E628; }}
+      .footer {{
+        display:flex; justify-content:space-between; align-items:center;
+        padding-top:{int(10*fs)}px; border-top:1px solid rgba(255,255,255,0.16);
+        font-family:'Montserrat',sans-serif; font-size:{int(17*fs)}px; font-weight:800;
+        letter-spacing:0.12em; text-transform:uppercase; color:rgba(255,255,255,0.72);
+      }}
+      .wm {{ color:#F5E628; letter-spacing:0.18em; }}
+    """
+
+    vs_el = '<div class="vs-badge">VS</div>' if show_vs else ""
+    l_stat_el = f'<div class="stat-yellow">{l_stat}</div>' if l_stat else ""
+    r_stat_el = f'<div class="stat-yellow">{r_stat}</div>' if r_stat else ""
+    body = f"""
+      <div class="card">
+        <div class="top-banner">
+          <div class="brand-pill">{brand_pill}</div>
+          <div class="head">{head_html}</div>
+        </div>
+        <div class="split-stage">
+          <div class="half">
+            <img src="{img1}" alt="" />
+            <div class="hscrim"></div>
+            <div class="hmeta"><div class="pill-red">{l_label}</div>{l_stat_el}</div>
+          </div>
+          <div class="half">
+            <img src="{img2}" alt="" />
+            <div class="hscrim"></div>
+            <div class="hmeta"><div class="pill-red">{r_label}</div>{r_stat_el}</div>
+          </div>
+          {vs_el}
+        </div>
+        <div class="bot-bar">
+          <div class="bot-copy">{bot_html}</div>
+          <div class="footer"><span>{handle_esc}</span><span class="wm">{brand_pill}</span></div>
         </div>
       </div>
     """
@@ -857,6 +1165,17 @@ def build_post_html(
         "brand_name": settings.brand_name or "ZENNEWS",
         "brand_handle": settings.brand_handle or "@zennews.daily",
         "kicker": str(brief.get("kicker") or ("बड़ी खबर" if is_hi else "TOP UPDATE")),
+        "card_headline": str(brief.get("card_headline") or f"{brief.get('headline_top', '')} {brief.get('headline_highlight', '')}".strip()),
+        "card_emoji": str(brief.get("card_emoji") or ""),
+        "highlight_words": brief.get("highlight_words") or [],
+        "bottom_bar_text": str(brief.get("bottom_bar_text") or brief.get("subheadline") or ""),
+        "bottom_highlight": str(brief.get("bottom_highlight") or ""),
+        "reel_hook_line": str(brief.get("reel_hook_line") or ""),
+        "is_comparison": bool(brief.get("is_comparison", False)),
+        "compare_left_label": str(brief.get("compare_left_label") or ""),
+        "compare_left_stat": str(brief.get("compare_left_stat") or ""),
+        "compare_right_label": str(brief.get("compare_right_label") or ""),
+        "compare_right_stat": str(brief.get("compare_right_stat") or ""),
         "h_top": str(brief.get("headline_top") or ""),
         "h_hi": str(brief.get("headline_highlight") or ""),
         "sub": str(brief.get("subheadline") or ""),
@@ -883,6 +1202,10 @@ def build_post_html(
 
     if template_name in STYLE_BUILDERS:
         return STYLE_BUILDERS[template_name](ctx, GOOGLE_FONTS_LINK)
+    if template_name == "viral_tabloid":
+        return _build_viral_tabloid(ctx)
+    if template_name == "viral_vs_split":
+        return _build_viral_vs_split(ctx)
     if template_name == "morning_zennews":
         return _build_morning_zennews(ctx)
     if template_name == "tweet_news":

@@ -14,35 +14,65 @@ load_dotenv(ROOT_DIR / "worker" / ".env")
 
 
 DEFAULT_EN_FEEDS = [
-    {"name": "Times of India", "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms", "region": "india"},
-    {"name": "Times of India World", "url": "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms", "region": "global"},
-    {"name": "Indian Express", "url": "https://indianexpress.com/section/india/feed/", "region": "india"},
-    {"name": "Indian Express World", "url": "https://indianexpress.com/section/world/feed/", "region": "global"},
-    {"name": "NDTV India", "url": "https://feeds.feedburner.com/ndtvnews-india-news", "region": "india"},
-    {"name": "NDTV World", "url": "https://feeds.feedburner.com/ndtvnews-world-news", "region": "global"},
-    {"name": "Hindustan Times", "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml", "region": "india"},
-    {"name": "Hindustan Times World", "url": "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml", "region": "global"},
-    {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "region": "global"},
-    {"name": "News18 Politics", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/politics.xml", "region": "india"},
-    {"name": "Google News Nation EN", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=en-IN&gl=IN&ceid=IN:en", "region": "india"},
-    {"name": "Google News World EN", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en", "region": "global"},
-    {"name": "Google News India EN", "url": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "region": "mix"},
+    # --- MASALA, DRAMA, BOLLYWOOD, VIRAL & TRENDING (60% target share; all verified HTTP 200) ---
+    {"name": "Bollywood Hungama", "url": "https://www.bollywoodhungama.com/rss/news.xml", "region": "india", "bucket": "masala"},
+    {"name": "Filmfare", "url": "https://www.filmfare.com/feeds/feeds.xml", "region": "india", "bucket": "masala"},
+    {"name": "News18 Movies", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/movies.xml", "region": "india", "bucket": "masala"},
+    {"name": "News18 Viral", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/viral.xml", "region": "india", "bucket": "masala"},
+    {"name": "Indian Express Entertainment", "url": "https://indianexpress.com/section/entertainment/feed/", "region": "india", "bucket": "masala"},
+    {"name": "Indian Express Trending", "url": "https://indianexpress.com/section/trending/feed/", "region": "india", "bucket": "masala"},
+    {"name": "NDTV Entertainment", "url": "https://feeds.feedburner.com/ndtvmovies-latest", "region": "india", "bucket": "masala"},
+    {"name": "NDTV Trending", "url": "https://feeds.feedburner.com/ndtvnews-trending-news", "region": "india", "bucket": "masala"},
+    {"name": "NDTV Offbeat", "url": "https://feeds.feedburner.com/ndtvnews-offbeat-news", "region": "global", "bucket": "masala"},
+    {"name": "Times of India Entertainment", "url": "https://timesofindia.indiatimes.com/rssfeeds/1081479906.cms", "region": "india", "bucket": "masala"},
+    {"name": "Hindustan Times Entertainment", "url": "https://www.hindustantimes.com/feeds/rss/entertainment/rssfeed.xml", "region": "india", "bucket": "masala"},
+    {"name": "Times of India Sports", "url": "https://timesofindia.indiatimes.com/rssfeeds/4719148.cms", "region": "india", "bucket": "masala"},
+    {"name": "Google Trends India", "url": "https://trends.google.com/trending/rss?geo=IN", "region": "india", "bucket": "masala", "feed_type": "trends"},
+    {"name": "Google News Entertainment EN", "url": "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "masala"},
+    {"name": "Google News Sports EN", "url": "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "masala"},
+    {"name": "Google News Bollywood Drama", "url": "https://news.google.com/rss/search?q=bollywood+controversy+OR+drama+OR+box+office+OR+bigg+boss+when:2d&hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "masala"},
+    {"name": "Google News Viral & Memes IN", "url": "https://news.google.com/rss/search?q=viral+video+OR+meme+OR+youtuber+OR+influencer+India+when:2d&hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "masala"},
+    {"name": "Reddit BBNG via Google News", "url": "https://news.google.com/rss/search?q=site:reddit.com/r/BollyBlindsNGossip&hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "masala"},
+    # --- BREAKING, NATIONAL & GLOBAL NEWS (40% target share) ---
+    {"name": "Times of India", "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms", "region": "india", "bucket": "news"},
+    {"name": "Times of India World", "url": "https://timesofindia.indiatimes.com/rssfeeds/296589292.cms", "region": "global", "bucket": "news"},
+    {"name": "Indian Express", "url": "https://indianexpress.com/section/india/feed/", "region": "india", "bucket": "news"},
+    {"name": "Indian Express World", "url": "https://indianexpress.com/section/world/feed/", "region": "global", "bucket": "news"},
+    {"name": "NDTV India", "url": "https://feeds.feedburner.com/ndtvnews-india-news", "region": "india", "bucket": "news"},
+    {"name": "NDTV World", "url": "https://feeds.feedburner.com/ndtvnews-world-news", "region": "global", "bucket": "news"},
+    {"name": "Hindustan Times", "url": "https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml", "region": "india", "bucket": "news"},
+    {"name": "Hindustan Times World", "url": "https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml", "region": "global", "bucket": "news"},
+    {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml", "region": "global", "bucket": "news"},
+    {"name": "News18 Politics", "url": "https://www.news18.com/commonfeeds/v1/eng/rss/politics.xml", "region": "india", "bucket": "news"},
+    {"name": "Google News Nation EN", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=en-IN&gl=IN&ceid=IN:en", "region": "india", "bucket": "news"},
+    {"name": "Google News World EN", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en", "region": "global", "bucket": "news"},
+    {"name": "Google News India EN", "url": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "region": "mix", "bucket": "news"},
 ]
 
 DEFAULT_HI_FEEDS = [
-    {"name": "Aaj Tak", "url": "https://www.aajtak.in/rssfeeds/?id=home", "region": "india"},
-    {"name": "Amar Ujala UP", "url": "https://www.amarujala.com/rss/uttar-pradesh.xml", "region": "india"},
-    {"name": "Amar Ujala Delhi", "url": "https://www.amarujala.com/rss/delhi-ncr.xml", "region": "india"},
-    {"name": "Amar Ujala Haryana", "url": "https://www.amarujala.com/rss/haryana.xml", "region": "india"},
-    {"name": "Amar Ujala World", "url": "https://www.amarujala.com/rss/world.xml", "region": "global"},
-    {"name": "Live Hindustan UP", "url": "https://api.livehindustan.com/feeds/rss/uttar-pradesh/rssfeed.xml", "region": "india"},
-    {"name": "Live Hindustan NCR", "url": "https://api.livehindustan.com/feeds/rss/ncr/rssfeed.xml", "region": "india"},
-    {"name": "Dainik Jagran", "url": "https://rss.jagran.com/rss/news/national.xml", "region": "india"},
-    {"name": "Dainik Jagran World", "url": "https://rss.jagran.com/rss/news/world.xml", "region": "global"},
-    {"name": "BBC Hindi", "url": "https://feeds.bbci.co.uk/hindi/rss.xml", "region": "mix"},
-    {"name": "Google News Nation HI", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=hi&gl=IN&ceid=IN:hi", "region": "india"},
-    {"name": "Google News World HI", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=hi&gl=IN&ceid=IN:hi", "region": "global"},
-    {"name": "Google News India HI", "url": "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi", "region": "mix"},
+    # --- MASALA, DRAMA, BOLLYWOOD, VIRAL & TRENDING (60% target share; all verified HTTP 200) ---
+    {"name": "Amar Ujala Entertainment", "url": "https://www.amarujala.com/rss/entertainment.xml", "region": "india", "bucket": "masala"},
+    {"name": "Amar Ujala Cricket", "url": "https://www.amarujala.com/rss/cricket.xml", "region": "india", "bucket": "masala"},
+    {"name": "Live Hindustan Bollywood", "url": "https://api.livehindustan.com/feeds/rss/entertainment/bollywood/rssfeed.xml", "region": "india", "bucket": "masala"},
+    {"name": "Dainik Jagran Entertainment", "url": "https://rss.jagran.com/rss/entertainment/bollywood.xml", "region": "india", "bucket": "masala"},
+    {"name": "Dainik Jagran Cricket", "url": "https://rss.jagran.com/rss/cricket/headlines.xml", "region": "india", "bucket": "masala"},
+    {"name": "Google News Entertainment HI", "url": "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=hi&gl=IN&ceid=IN:hi", "region": "india", "bucket": "masala"},
+    {"name": "Google News Sports HI", "url": "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=hi&gl=IN&ceid=IN:hi", "region": "india", "bucket": "masala"},
+    {"name": "Google News Viral & Masala HI", "url": "https://news.google.com/rss/search?q=%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+OR+%E0%A4%AC%E0%A5%89%E0%A4%B2%E0%A5%80%E0%A4%B5%E0%A5%81%E0%A4%A1+OR+%E0%A4%AC%E0%A4%BF%E0%A4%97+%E0%A4%AC%E0%A5%89%E0%A4%B8+when:2d&hl=hi&gl=IN&ceid=IN:hi", "region": "india", "bucket": "masala"},
+    # --- BREAKING, NATIONAL & GLOBAL NEWS (40% target share) ---
+    {"name": "Aaj Tak", "url": "https://www.aajtak.in/rssfeeds/?id=home", "region": "india", "bucket": "news"},
+    {"name": "Amar Ujala UP", "url": "https://www.amarujala.com/rss/uttar-pradesh.xml", "region": "india", "bucket": "news"},
+    {"name": "Amar Ujala Delhi", "url": "https://www.amarujala.com/rss/delhi-ncr.xml", "region": "india", "bucket": "news"},
+    {"name": "Amar Ujala Haryana", "url": "https://www.amarujala.com/rss/haryana.xml", "region": "india", "bucket": "news"},
+    {"name": "Amar Ujala World", "url": "https://www.amarujala.com/rss/world.xml", "region": "global", "bucket": "news"},
+    {"name": "Live Hindustan UP", "url": "https://api.livehindustan.com/feeds/rss/uttar-pradesh/rssfeed.xml", "region": "india", "bucket": "news"},
+    {"name": "Live Hindustan NCR", "url": "https://api.livehindustan.com/feeds/rss/ncr/rssfeed.xml", "region": "india", "bucket": "news"},
+    {"name": "Dainik Jagran", "url": "https://rss.jagran.com/rss/news/national.xml", "region": "india", "bucket": "news"},
+    {"name": "Dainik Jagran World", "url": "https://rss.jagran.com/rss/news/world.xml", "region": "global", "bucket": "news"},
+    {"name": "BBC Hindi", "url": "https://feeds.bbci.co.uk/hindi/rss.xml", "region": "mix", "bucket": "news"},
+    {"name": "Google News Nation HI", "url": "https://news.google.com/rss/headlines/section/topic/NATION?hl=hi&gl=IN&ceid=IN:hi", "region": "india", "bucket": "news"},
+    {"name": "Google News World HI", "url": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=hi&gl=IN&ceid=IN:hi", "region": "global", "bucket": "news"},
+    {"name": "Google News India HI", "url": "https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi", "region": "mix", "bucket": "news"},
 ]
 
 
@@ -52,11 +82,17 @@ class Settings:
     brand_handle: str = os.getenv("BRAND_HANDLE", "@zennews.daily")
     brand_mark: str = os.getenv("BRAND_MARK", "ZN")
 
-    # Free-tier Text AI keys (in priority order)
+    # Free-tier Text AI keys (in priority order: Gemini -> Groq -> OpenRouter -> Pollinations -> Ollama -> Fallback)
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_text_model: str = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.8-flash").strip()
+    gemini_text_model: str = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite").strip()
     groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
-    groq_model: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+    groq_model: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+    openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "").strip()
+    openrouter_model: str = os.getenv("OPENROUTER_MODEL", "openrouter/free").strip()
+    pollinations_text_enabled: bool = os.getenv("POLLINATIONS_TEXT_ENABLED", "true").lower() == "true"
+    pollinations_text_model: str = os.getenv("POLLINATIONS_TEXT_MODEL", "openai").strip()
+    ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen2.5:7b").strip()
 
     # Free-tier Character / Image AI keys (optional; Pollinations works with no key!)
     image_ai_provider: str = os.getenv("IMAGE_AI_PROVIDER", "auto").strip().lower()

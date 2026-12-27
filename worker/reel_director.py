@@ -156,30 +156,18 @@ def _base_html(
     include_top_bar: bool = True,
 ) -> str:
     font_family = (
-        "'Noto Sans Devanagari', 'Inter', sans-serif"
-        if language == "hi"
-        else "'Inter', 'Noto Sans Devanagari', sans-serif"
+        "'Inter', 'Montserrat', 'Noto Sans Devanagari', sans-serif"
+        if language == "en"
+        else "'Noto Sans Devanagari', 'Inter', sans-serif"
     )
-    display_font = (
-        "'Noto Sans Devanagari', 'Playfair Display', serif"
-        if language == "hi"
-        else "'Playfair Display', 'Inter', serif"
-    )
-    bg_css = "transparent" if transparent else theme["bg_hex"]
-    canvas_bg_css = (
-        "transparent"
-        if transparent
-        else (
-            f"radial-gradient(circle at 20% 15%, {theme['accent_soft']}, transparent 55%), "
-            f"linear-gradient(170deg, {theme['bg_hex']} 0%, #05070B 100%)"
-        )
-    )
+    bg_css = "transparent" if transparent else "#000000"
+    canvas_bg_css = "transparent" if transparent else "#000000"
     return f"""<!DOCTYPE html>
 <html lang="{language}">
 <head>
 <meta charset="utf-8" />
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&family=Noto+Sans+Devanagari:wght@500;700;800;900&family=Playfair+Display:wght@700;800;900&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@600;700;800;900&family=Montserrat:wght@700;800;900&family=Noto+Sans+Devanagari:wght@600;700;800;900&family=Oswald:wght@700&display=swap');
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     width: 1080px; height: 1920px; overflow: hidden;
@@ -190,112 +178,91 @@ def _base_html(
     position: relative; width: 1080px; height: 1920px; overflow: hidden;
     background: {canvas_bg_css};
   }}
-  .photo-stage {{
-    position: absolute; left: 72px; right: 88px; top: 250px; height: 930px;
-    display: flex; align-items: center; justify-content: center; z-index: 5;
+  .top-accent {{
+    position: absolute; top: 0; left: 0; right: 0; height: 10px;
+    background: #F5E628; z-index: 20;
   }}
-  .photo-card {{
+  /* Pure-black @thedearcrush-inspired Reel framing: hook above video, payoff below, 3:4 grid safe */
+  .hook-zone {{
+    position: absolute; left: 54px; right: 54px; top: 245px; min-height: 190px;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    text-align: center; gap: 14px; z-index: 12; padding-bottom: 24px;
+  }}
+  .hook-pill {{
+    display: inline-block; background: #C8102E; color: #FFFFFF;
+    font-family: 'Oswald', 'Noto Sans Devanagari', sans-serif;
+    font-size: 22px; font-weight: 700; letter-spacing: 0.10em; text-transform: uppercase;
+    padding: 6px 20px; border-radius: 999px;
+  }}
+  .hook-text {{
+    font-size: 46px; line-height: 1.18; font-weight: 900; letter-spacing: -0.02em;
+    color: #FFFFFF; text-wrap: balance;
+  }}
+  .hook-text .yh {{ color: #F5E628; }}
+  .hook-text .rh {{ color: #FF4D5E; }}
+  .media-stage {{
+    position: absolute; left: 32px; right: 32px; top: 470px; height: 820px;
     display: flex; align-items: center; justify-content: center;
-    max-width: 100%; max-height: 100%;
-    border-radius: 26px; overflow: hidden;
-    border: 4px solid rgba(255,255,255,0.22);
-    box-shadow: 0 28px 72px rgba(0,0,0,0.60);
-    background: rgba(10, 12, 18, 0.55);
+    overflow: hidden; border-radius: 22px; background: #0D0D0D; z-index: 6;
+    border: 2px solid rgba(255,255,255,0.16);
   }}
-  .photo-card img {{
-    display: block; width: 100%; height: 100%; object-fit: contain;
+  .media-stage img {{
+    width: 100%; height: 100%; object-fit: cover; object-position: center 22%;
+    filter: contrast(1.06) saturate(1.08);
   }}
-  .bg-photo-blur {{
-    position: absolute; inset: -30px; width: calc(100% + 60px); height: calc(100% + 60px);
-    object-fit: cover; filter: blur(18px) brightness(0.32) saturate(1.1);
+  .wm-strip {{
+    position: absolute; left: 50%; transform: translateX(-50%); top: 1228px;
+    font-family: 'Montserrat', sans-serif; font-size: 20px; font-weight: 800;
+    letter-spacing: 0.24em; text-transform: uppercase;
+    color: rgba(255,255,255,0.82); text-shadow: 0 2px 10px rgba(0,0,0,0.9); z-index: 14;
   }}
-  .top-bar {{
-    position: absolute; top: 0; left: 0; right: 0; height: 14px;
-    background: {theme['accent_hex']}; z-index: 20;
+  .bot-zone {{
+    position: absolute; left: 54px; right: 54px; top: 1320px;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    gap: 18px; z-index: 12;
   }}
-  /* Safe zone: top >= 150px, bottom >= 340px, right >= 120px */
-  .safe {{
-    position: relative; z-index: 10; width: 100%; height: 100%;
-    padding: 165px 125px 350px 76px;
-    display: flex; flex-direction: column; justify-content: space-between;
+  .payoff-text {{
+    font-size: 36px; line-height: 1.28; font-weight: 800; color: #FFFFFF;
   }}
-  .brand-row {{
-    display: flex; align-items: center; justify-content: space-between;
+  .payoff-text .yh {{ color: #F5E628; }}
+  .cta-pill {{
+    display: inline-block; background: #F5E628; color: #0A0A0A;
+    font-size: 27px; font-weight: 900; padding: 14px 30px; border-radius: 999px;
+    box-shadow: 0 12px 30px rgba(245,230,40,0.28);
   }}
-  .brand-pill {{
-    display: inline-flex; align-items: center; gap: 14px;
-    font-size: 26px; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase;
-    color: #FFFFFF;
+  .brand-foot {{
+    font-family: 'Montserrat', sans-serif; font-size: 20px; font-weight: 800;
+    letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255,255,255,0.62);
   }}
-  .brand-dot {{
-    width: 14px; height: 14px; border-radius: 50%;
-    background: {theme['accent_hex']}; box-shadow: 0 0 18px {theme['accent_hex']};
-  }}
-  .cat-badge {{
-    display: inline-block; padding: 14px 26px; border-radius: 999px;
-    background: {theme['accent_hex']}; color: #090B10;
-    font-size: 24px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase;
-  }}
-  .headline {{
-    font-family: {display_font};
-    font-size: 74px; line-height: 1.12; font-weight: 900; letter-spacing: -0.02em;
-    color: #FFFFFF; text-shadow: 0 8px 32px rgba(0,0,0,0.55);
-  }}
-  .headline .hl {{ color: {theme['accent_hex']}; }}
-  .subhead {{
-    font-size: 38px; line-height: 1.38; font-weight: 600; color: rgba(255,255,255,0.88);
-  }}
-  .glass-card {{
-    background: rgba(12, 16, 26, 0.78);
-    border: 2px solid rgba(255,255,255,0.14);
-    border-left: 10px solid {theme['accent_hex']};
-    border-radius: 26px; padding: 42px 40px;
-    backdrop-filter: blur(16px);
-    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
-  }}
-  .bullet-list {{ list-style: none; display: flex; flex-direction: column; gap: 28px; margin-top: 26px; }}
-  .bullet-item {{
-    display: flex; align-items: flex-start; gap: 18px;
-    font-size: 35px; line-height: 1.35; font-weight: 600; color: #F8FAFC;
-  }}
-  .bullet-num {{
-    flex: 0 0 42px; height: 42px; border-radius: 12px;
-    background: {theme['accent_hex']}; color: #090B10;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 22px; font-weight: 900; margin-top: 4px;
-  }}
-  .lower-third {{
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 12;
-    padding: 130px 125px 340px 76px;
-    background: linear-gradient(180deg, rgba(6,8,13,0) 0%, rgba(6,8,13,0.78) 38%, rgba(6,8,13,0.96) 100%);
-  }}
-  .lt-bar {{
-    width: 96px; height: 8px; border-radius: 4px;
-    background: {theme['accent_hex']}; margin-bottom: 22px;
-  }}
-  .lt-title {{
-    font-family: {display_font};
-    font-size: 54px; line-height: 1.16; font-weight: 900; color: #FFFFFF;
-  }}
-  .footer-cue {{
-    display: flex; align-items: center; justify-content: space-between;
-    border-top: 1px solid rgba(255,255,255,0.18); padding-top: 26px;
-    font-size: 25px; font-weight: 700; color: rgba(255,255,255,0.78);
-  }}
-  .cta-box {{
-    margin-top: 32px; padding: 30px 34px; border-radius: 20px;
-    background: {theme['accent_soft']}; border: 2px solid {theme['accent_hex']};
-    font-size: 32px; line-height: 1.35; font-weight: 800; color: #FFFFFF;
+  .cta-card {{
+    width: 100%; padding: 48px 42px; border-radius: 26px;
+    background: #111111; border: 3px solid #F5E628;
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px;
   }}
 </style>
 </head>
 <body>
   <div class="canvas">
-    {"" if not include_top_bar else '<div class="top-bar"></div>'}
+    {"" if not include_top_bar else '<div class="top-accent"></div>'}
     {body_html}
   </div>
 </body>
 </html>"""
+
+
+def _highlight_snippet(raw_text: str, phrase: str, cls: str = "yh") -> str:
+    txt = str(raw_text or "")
+    target = str(phrase or "").strip()
+    if not target or target.lower() not in txt.lower():
+        return html.escape(txt)
+    idx = txt.lower().find(target.lower())
+    return (
+        html.escape(txt[:idx])
+        + f'<span class="{cls}">'
+        + html.escape(txt[idx : idx + len(target)])
+        + "</span>"
+        + html.escape(txt[idx + len(target) :])
+    )
 
 
 def _render_html_beat_frames(
@@ -307,134 +274,93 @@ def _render_html_beat_frames(
     language: str = "en",
     brand_name: str = "ZENNEWS",
     photo_path: Path | None = None,
+    photo2_uri: str = "",
 ) -> tuple[list[Path], Path | None]:
-    """Render 4 crisp 1080x1920 HTML/CSS beats (+ separate Beat 2 UI overlay) using Playwright."""
+    """Render 3 punchy @thedearcrush-style pure-black 1080x1920 Reel beats (+ stationary hook UI overlay)."""
     theme = CATEGORY_THEMES.get(theme_key, CATEGORY_THEMES["breaking_news"])
-    cat_label = theme["label_hi"] if language == "hi" else theme["label_en"]
-    brand_label = f"{brand_name} {'HINDI' if language == 'hi' else ''}".strip()
+    kicker = html.escape(str(brief.get("kicker") or (theme["label_hi"] if language == "hi" else theme["label_en"])).replace("•", "·"))
+    brand_upper = html.escape((brand_name or "ZENNEWS").strip().upper())
+    follow_cue = html.escape(f"@{brand_name.lower().strip()}.daily")
 
-    raw_h_top = str(brief.get("headline_top") or "").strip()
-    raw_h_hl = str(brief.get("headline_highlight") or "").strip()
-    plain_headline = f"{raw_h_top} {raw_h_hl}".strip() or "ZENNEWS UPDATE"
-    h_top = html.escape(raw_h_top)
-    h_hl = html.escape(raw_h_hl)
-    full_headline = f"{h_top} <span class='hl'>{h_hl}</span>".strip() or "ZENNEWS UPDATE"
-    lt_size = 46 if len(plain_headline) > 85 else 54
-    subhead = html.escape(str(brief.get("subheadline") or brief.get("kicker") or "").strip())
-    bullets = [html.escape(str(b).strip()) for b in (brief.get("bullets") or []) if str(b).strip()][:3]
-    if not bullets and subhead:
-        bullets = [subhead]
-    cta = html.escape(
-        str(brief.get("debate_cta") or ("Follow for daily verified updates" if language == "en" else "रोज़ाना अपडेट के लिए फॉलो करें")).strip()
-    )
+    raw_hook = str(brief.get("reel_hook_line") or "").strip()
+    if not raw_hook:
+        ch = str(brief.get("card_headline") or f"{brief.get('headline_top', '')} {brief.get('headline_highlight', '')}".strip())
+        em = str(brief.get("card_emoji") or "").strip()
+        raw_hook = f"{ch} {em}".strip()
+    hl_words = [str(w).strip() for w in (brief.get("highlight_words") or []) if str(w).strip()]
+    hook_hl = next((w for w in hl_words if w.lower() in raw_hook.lower()), "")
+    if not hook_hl:
+        h_parts = raw_hook.split()
+        hook_hl = " ".join(h_parts[:2]) if len(h_parts) >= 3 else ""
+    hook_html = _highlight_snippet(raw_hook, hook_hl, cls="yh")
+    hook_sz = 38 if len(raw_hook) > 78 else (42 if len(raw_hook) > 56 else 47)
 
+    bot_raw = str(brief.get("bottom_bar_text") or brief.get("subheadline") or "").strip()
+    bot_hl = str(brief.get("bottom_highlight") or "").strip()
+    bot_html = _highlight_snippet(bot_raw, bot_hl, cls="yh")
+
+    cta_raw = str(brief.get("debate_cta") or ("Send This To Your Group Chat 💀" if language == "en" else "अपने दोस्त को भेजो और राय बताओ 🔥")).strip()
+    cta_esc = html.escape(cta_raw)
+
+    second_img = photo2_uri if (photo2_uri and photo2_uri != photo_uri) else photo_uri
     decoded_img = _decode_image(photo_uri=photo_uri, photo_path=photo_path)
-    if decoded_img is not None:
-        fx, fy = _compute_subject_focal_point(decoded_img)
-        disp_w, disp_h = _fit_photo_box(decoded_img.width, decoded_img.height, max_w=920, max_h=920)
-        card_style = f"width:{disp_w}px;height:{disp_h}px;"
-        img_style = f"object-fit:cover;object-position:{fx * 100:.0f}% {fy * 100:.0f}%;"
-    else:
-        fx, fy = 0.50, 0.35
-        card_style = "width:920px;height:620px;"
-        img_style = "object-fit:contain;"
+    fx, fy = _compute_subject_focal_point(decoded_img) if decoded_img is not None else (0.50, 0.25)
+    pos_css = f"object-position:{fx * 100:.0f}% {max(12, min(42, fy * 100)):.0f}%;"
 
-    blur_pos = f"object-position:{fx * 100:.0f}% {fy * 100:.0f}%;"
-    bg_blur_tag = f'<img class="bg-photo-blur" style="{blur_pos}" src="{photo_uri}" />' if photo_uri else ""
-    photo_stage_tag = (
-        f'<div class="photo-stage"><div class="photo-card" style="{card_style}">'
-        f'<img src="{photo_uri}" style="{img_style}" />'
-        f"</div></div>"
-        if photo_uri
-        else ""
-    )
-
-    ctx_label = "मुख्य बिंदु" if language == "hi" else "KEY DEVELOPMENTS"
-    why_label = "यह क्यों महत्वपूर्ण है" if language == "hi" else "WHY IT MATTERS"
-    watch_cue = "पूरी रिपोर्ट देखें →" if language == "hi" else "WATCH FULL BRIEF →"
-    follow_cue = f"@{brand_name.lower()}.daily"
-
-    # Beat 1: Headline Hook
-    b1_body = f"""
-    {bg_blur_tag}
-    <div class="safe">
-      <div class="brand-row">
-        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
-        <div class="cat-badge">{html.escape(cat_label)}</div>
-      </div>
-      <div>
-        <div class="headline">{full_headline}</div>
-        {f'<p class="subhead" style="margin-top:34px;">{subhead}</p>' if subhead else ''}
-      </div>
-      <div class="footer-cue">
-        <span>{watch_cue}</span>
-        <span>{html.escape(follow_cue)}</span>
-      </div>
+    # Beat 1 Photo Layer (kinetic zoom in FFmpeg) — pure black background + centered framed photo
+    b1_photo_body = f"""
+    <div class="media-stage" style="border-color:rgba(245,230,40,0.42);">
+      {f'<img src="{photo_uri}" style="{pos_css}" />' if photo_uri else ''}
     </div>"""
 
-    # Beat 2 Photo Layer: Uncropped framed photo over blurred ambient backdrop (animated in FFmpeg)
-    b2_photo_body = f"""
-    {bg_blur_tag}
-    {photo_stage_tag}"""
+    # Stationary UI Overlay (always visible at frame 0.0s — zero intro delay!)
+    b1_ui_body = f"""
+    <div class="hook-zone">
+      <div class="hook-pill">{kicker}</div>
+      <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
+    </div>
+    <div class="wm-strip">— {brand_upper} —</div>
+    <div class="bot-zone">
+      <div class="payoff-text" style="font-size:31px;color:rgba(255,255,255,0.88);">{bot_html}</div>
+      <div class="brand-foot">{follow_cue}</div>
+    </div>"""
 
-    # Beat 2 Fixed UI Overlay: Stationary header + lower-third headline (never clipped by zoompan)
-    b2_ui_body = f"""
-    <div class="safe" style="justify-content:flex-start;">
-      <div class="brand-row">
-        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
-        <div class="cat-badge">{html.escape(cat_label)}</div>
+    # Beat 2: Second angle / photo + payoff context
+    b2_body = f"""
+    <div class="hook-zone">
+      <div class="hook-pill" style="background:#F5E628;color:#0A0A0A;">{kicker}</div>
+      <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
+    </div>
+    <div class="media-stage">
+      {f'<img src="{second_img}" style="{pos_css}" />' if second_img else ''}
+    </div>
+    <div class="wm-strip">— {brand_upper} —</div>
+    <div class="bot-zone">
+      <div class="payoff-text">{bot_html}</div>
+      <div class="brand-foot">{follow_cue}</div>
+    </div>"""
+
+    # Beat 3: Punchline + Debate / DM-Share CTA card on pure black
+    b3_body = f"""
+    <div class="hook-zone">
+      <div class="hook-pill">{kicker}</div>
+      <div class="hook-text" style="font-size:{hook_sz}px;">{hook_html}</div>
+    </div>
+    <div class="media-stage" style="background:#000000;border:none;padding:0 18px;">
+      <div class="cta-card">
+        <div class="payoff-text" style="font-size:40px;line-height:1.30;">{bot_html or hook_html}</div>
+        <div class="cta-pill">💬 {cta_esc}</div>
+        <div class="brand-foot" style="font-size:24px;color:#F5E628;">— {brand_upper} —</div>
       </div>
     </div>
-    <div class="lower-third">
-      <div class="lt-bar"></div>
-      <div class="lt-title" style="font-size:{lt_size}px;">{full_headline}</div>
-    </div>"""
-
-    # Beat 3: Key Developments / Context Bullets
-    bullets_html = "".join(
-        f'<li class="bullet-item"><span class="bullet-num">{idx}</span><span>{b}</span></li>'
-        for idx, b in enumerate(bullets, start=1)
-    )
-    b3_body = f"""
-    {bg_blur_tag}
-    <div class="safe">
-      <div class="brand-row">
-        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
-        <div class="cat-badge">{ctx_label}</div>
-      </div>
-      <div class="glass-card">
-        <div style="font-size:24px;font-weight:900;letter-spacing:0.1em;color:{theme['accent_hex']};text-transform:uppercase;">{ctx_label}</div>
-        <ul class="bullet-list">{bullets_html}</ul>
-      </div>
-      <div class="footer-cue">
-        <span>{html.escape(cat_label)}</span>
-        <span>{html.escape(follow_cue)}</span>
-      </div>
-    </div>"""
-
-    # Beat 4: Why It Matters + Brand Outro
-    b4_body = f"""
-    {bg_blur_tag}
-    <div class="safe">
-      <div class="brand-row">
-        <div class="brand-pill"><span class="brand-dot"></span>{html.escape(brand_label)}</div>
-        <div class="cat-badge">{why_label}</div>
-      </div>
-      <div class="glass-card">
-        <div style="font-size:24px;font-weight:900;letter-spacing:0.1em;color:{theme['accent_hex']};text-transform:uppercase;">{why_label}</div>
-        <p class="subhead" style="margin-top:24px;font-size:40px;color:#FFFFFF;">{subhead or full_headline}</p>
-        <div class="cta-box">💬 {cta}</div>
-      </div>
-      <div class="footer-cue">
-        <span>{html.escape(brand_label)}</span>
-        <span>{html.escape(follow_cue)}</span>
-      </div>
+    <div class="bot-zone">
+      <div class="brand-foot">{'रोज़ाना वायरल खबरों के लिए फॉलो करें ' + follow_cue if language == 'hi' else 'FOLLOW FOR DAILY BUZZ • ' + follow_cue}</div>
     </div>"""
 
     beat_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for idx, (body, include_bar) in enumerate(
-        ((b1_body, True), (b2_photo_body, False), (b3_body, True), (b4_body, True)),
+        ((b1_photo_body, False), (b2_body, True), (b3_body, True)),
         start=1,
     ):
         out_p = beat_dir / f"beat_{idx}.png"
@@ -446,15 +372,15 @@ def _render_html_beat_frames(
         )
         paths.append(out_p)
 
-    beat_2_ui = beat_dir / "beat_2_ui.png"
+    beat_1_ui = beat_dir / "beat_1_ui.png"
     renderer.render_html_to_png(
-        _base_html(theme, language, b2_ui_body, transparent=True, include_top_bar=True),
-        beat_2_ui,
+        _base_html(theme, language, b1_ui_body, transparent=True, include_top_bar=True),
+        beat_1_ui,
         1080,
         1920,
         omit_background=True,
     )
-    return paths, beat_2_ui
+    return paths, beat_1_ui
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -583,8 +509,9 @@ def build_12s_multibeat_reel(
     ffmpeg_path: str = DEFAULT_FFMPEG,
     photo_uri: str = "",
     renderer: Any = None,
+    photo2_uri: str = "",
 ) -> dict[str, Any]:
-    """Assemble a 12-second 4-beat animated 1080x1920 Reel with HTML/CSS beats, xfade transitions & music."""
+    """Assemble a snappy 8-second 3-beat @thedearcrush-style pure-black Reel with hook pinned at frame 0."""
     theme_key = resolve_template_family(category, is_breaking=is_breaking)
     theme = CATEGORY_THEMES[theme_key]
     music_path, track_name = select_music_track(music_dir, theme["pillar"], cycle_index=cycle_index)
@@ -593,7 +520,7 @@ def build_12s_multibeat_reel(
     resolved_uri = photo_uri or _path_to_data_uri(photo_path)
 
     if renderer is not None:
-        beats, beat_2_ui = _render_html_beat_frames(
+        beats, beat_1_ui = _render_html_beat_frames(
             beat_dir=beat_dir,
             brief=brief,
             photo_uri=resolved_uri,
@@ -602,24 +529,78 @@ def build_12s_multibeat_reel(
             language=language,
             brand_name=brand_name,
             photo_path=photo_path,
+            photo2_uri=photo2_uri,
         )
-    else:
-        beats, beat_2_ui = _render_pillow_fallback_beats(
-            beat_dir=beat_dir,
-            brief=brief,
-            photo_path=photo_path,
-            theme_key=theme_key,
-            language=language,
-            brand_name=brand_name,
-            photo_uri=resolved_uri,
+        # Fast-cut 8.0s pacing: 2.9 + 2.8 + 2.8 - 2*0.25 = 8.0s (hook visible at 0.0s!)
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
+
+        beat1_filter = (
+            "[0:v]scale=2160:3840,"
+            "zoompan=z='min(1.06,1+0.0007*on)':x='(iw*0.50)*(1-1/zoom)':y='(ih*0.45)*(1-1/zoom)':"
+            "d=87:s=1080x1920:fps=30,setsar=1,format=yuva420p"
+        )
+        if beat_1_ui and beat_1_ui.exists():
+            beat1_stage = f"{beat1_filter}[v0p];[v0p][4:v]overlay=0:0:shortest=1,setsar=1,fps=30,format=yuva420p[v0];"
+        else:
+            beat1_stage = f"{beat1_filter}[v0];"
+
+        filter_complex = (
+            beat1_stage
+            + "[1:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v1];"
+            + "[2:v]scale=1080:1920,setsar=1,fps=30,format=yuva420p[v2];"
+            + "[v0][v1]xfade=transition=fade:duration=0.25:offset=2.65[x01];"
+            + "[x01][v2]xfade=transition=smoothleft:duration=0.25:offset=5.20,format=yuv420p[outv]"
         )
 
-    # Smooth 0.35s xfade transitions: 2.5 + 3.5 + 3.55 + 3.5 - 3*0.35 = 12.0s total
+        cmd = [
+            ffmpeg_path, "-y",
+            "-i", str(beats[0]),
+            "-loop", "1", "-t", "2.80", "-i", str(beats[1]),
+            "-loop", "1", "-t", "2.80", "-i", str(beats[2]),
+            "-stream_loop", "-1", "-i", str(music_path),
+        ]
+        if beat_1_ui and beat_1_ui.exists():
+            cmd.extend(["-loop", "1", "-t", "2.95", "-i", str(beat_1_ui)])
+        cmd.extend([
+            "-t", "8.0",
+            "-filter_complex", filter_complex,
+            "-af", "afade=t=in:st=0:d=0.25,afade=t=out:st=7.25:d=0.75,volume=0.88",
+            "-map", "[outv]",
+            "-map", "3:a",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
+            "-shortest", "-movflags", "+faststart",
+            str(tmp_mp4),
+        ])
+
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
+        shutil.rmtree(beat_dir, ignore_errors=True)
+        if res.returncode != 0 or not tmp_mp4.exists() or tmp_mp4.stat().st_size < 20_000:
+            tmp_mp4.unlink(missing_ok=True)
+            raise RuntimeError(f"FFmpeg 8s black-frame reel failed: {res.stderr[-400:]}")
+
+        tmp_mp4.replace(out_mp4)
+        return {
+            "reel_mp4": out_mp4,
+            "music_track": track_name,
+            "duration_seconds": 8.0,
+            "template_family": "black_hook_reel",
+        }
+
+    beats, beat_2_ui = _render_pillow_fallback_beats(
+        beat_dir=beat_dir,
+        brief=brief,
+        photo_path=photo_path,
+        theme_key=theme_key,
+        language=language,
+        brand_name=brand_name,
+        photo_uri=resolved_uri,
+    )
+
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
 
-    # Zoom Beat 2 photo layer gently (1.00 -> 1.05) around photo stage center (532, 715)
-    # so all faces and subjects stay inside the reel while UI overlays remain locked.
     beat2_filter = (
         "[1:v]scale=2160:3840,"
         "zoompan=z='min(1.05,1+0.0005*on)':x='(iw*0.4926)*(1-1/zoom)':y='(ih*0.3724)*(1-1/zoom)':"
