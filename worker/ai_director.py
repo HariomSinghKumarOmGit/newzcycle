@@ -199,7 +199,9 @@ def _strip_json_fences(raw: str) -> str:
         s = re.sub(r"^```(?:json)?\s*", "", s)
         s = re.sub(r"\s*```$", "", s)
     m = re.search(r"\{.*\}", s, flags=re.DOTALL)
-    return m.group(0) if m else s
+    out = m.group(0) if m else s
+    # Strip illegal trailing commas emitted by some LLMs inside nested arrays/objects
+    return re.sub(r",\s*([}\]])", r"\1", out)
 
 
 def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) -> str:
@@ -246,7 +248,13 @@ def _build_copy_prompt(story: dict[str, Any], language: str, brand_name: str) ->
         '  "headline_top": "3-6 impactful words (top title lines)",\n'
         '  "headline_highlight": "2-4 punchy payoff words (highlighted accent)",\n'
         '  "subheadline": "1 crisp context sentence under 16 words in target language",\n'
-        '  "bullets": ["3 to 4 crisp bullet takeaways under 12 words each in target language for carousel slides"],\n'
+        '  "bullets": ["3 DISTINCT crisp bullet takeaways (different facts, no repetition) under 14 words each"],\n'
+        '  "carousel_slides": [\n'
+        '    {"tag": "WHAT HAPPENED", "headline": "Short 4-7 word slide 2 title", "body": "2 crisp informative sentences (20-32 words) giving concrete WHO/WHAT/WHEN context NOT repeated from cover"},\n'
+        '    {"tag": "KEY DETAILS", "headline": "Short 4-7 word slide 3 title", "body": "2 crisp sentences (20-32 words) with specific numbers, dates, scenes, or reasons NOT repeated from slide 2"},\n'
+        '    {"tag": "REACTIONS", "headline": "Short 4-7 word slide 4 title", "points": ["Distinct reaction/fact 1 under 14 words", "Distinct reaction/fact 2 under 14 words", "Distinct reaction/fact 3 under 14 words"]},\n'
+        '    {"tag": "WHAT\'S NEXT", "headline": "Short 4-7 word slide 5 title", "body": "Sharp attributed quote or key forward-looking takeaway (18-28 words) NOT repeated from earlier slides"}\n'
+        '  ],\n'
         '  "quote_text": "1 sharp verbatim or editorialized statement under 28 words for Tweet card",\n'
         '  "quote_author": "Key speaker or source name",\n'
         '  "quote_handle": "@handle • short role in target language",\n'
@@ -904,6 +912,34 @@ def _deterministic_copy(story: dict[str, Any], language: str, brand_handle: str)
         "subheadline": subheadline,
         "body_summary": body_summary,
         "bullets": bullets[:4],
+        "carousel_slides": [
+            {
+                "tag": "क्या हुआ?" if language == "hi" else "WHAT HAPPENED",
+                "headline": top_raw.strip() or card_headline,
+                "body": _smart_trim_complete(sentences[0] if sentences else subheadline, 185),
+            },
+            {
+                "tag": "बड़ी डिटेल" if language == "hi" else "KEY DETAILS",
+                "headline": hi_raw.strip() or ("मुख्य विवरण" if language == "hi" else "Inside The Story"),
+                "body": _smart_trim_complete(
+                    sentences[1] if len(sentences) >= 2 else body_summary,
+                    185,
+                ),
+            },
+            {
+                "tag": "3 ज़रूरी बातें" if language == "hi" else "3 KEY FACTS",
+                "headline": "एक नज़र में पूरा सच" if language == "hi" else "Quick Breakdown",
+                "points": bullets[:3],
+            },
+            {
+                "tag": "आगे क्या होगा?" if language == "hi" else "WHAT'S NEXT",
+                "headline": "सबसे बड़ा बयान" if language == "hi" else "The Big Takeaway",
+                "body": _smart_trim_complete(
+                    sentences[2] if len(sentences) >= 3 else (quote_text or subheadline),
+                    175,
+                ),
+            },
+        ],
         "quote_text": quote_text,
         "quote_author": quote_author,
         "quote_handle": quote_handle,

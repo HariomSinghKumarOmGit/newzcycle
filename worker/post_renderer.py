@@ -1181,6 +1181,7 @@ def build_post_html(
         "sub": str(brief.get("subheadline") or ""),
         "body_summary": str(brief.get("body_summary") or brief.get("subheadline") or ""),
         "bullets": brief.get("bullets") or [],
+        "carousel_slides": brief.get("carousel_slides") or [],
         "cta": str(brief.get("debate_cta") or ""),
         "poll_question": str(brief.get("poll_question") or ("आपकी राय क्या है?" if is_hi else "What's Your Take?")),
         "poll_option_a": str(brief.get("poll_option_a") or ("सहमत 👍" if is_hi else "AGREE 👍")),
