@@ -95,32 +95,21 @@ _BAD_IMAGE_HINTS = (
 
 
 def check_duplicate_resolved_photos(resolved_meta: list[dict[str, str]] | None = None) -> list[str]:
-    """Enforce zero photo reuse within a single post, Reel, or carousel."""
+    """Enforce zero exact or near-duplicate photo reuse within a single post, Reel, or carousel."""
+    from ai_director import _is_image_fingerprint_duplicate
+
     meta = resolved_meta or []
-    seen_urls: set[str] = set()
-    seen_shas: set[str] = set()
-    seen_dhashes: list[str] = []
+    seen_fps: list[dict[str, str]] = []
     for m in meta:
-        uk = str(m.get("url_key") or "")
-        sha = str(m.get("sha256") or "")
-        dh = str(m.get("dhash") or "")
-        if uk and uk in seen_urls:
-            return ["duplicate_photo_url_reused"]
-        if sha and sha in seen_shas:
-            return ["duplicate_photo_sha_reused"]
-        if dh and len(dh) == 16:
-            try:
-                dh_int = int(dh, 16)
-                for prev in seen_dhashes:
-                    if (dh_int ^ int(prev, 16)).bit_count() <= 6:
-                        return ["duplicate_photo_dhash_reused"]
-                seen_dhashes.append(dh)
-            except ValueError:
-                pass
-        if uk:
-            seen_urls.add(uk)
-        if sha:
-            seen_shas.add(sha)
+        if seen_fps and _is_image_fingerprint_duplicate(m, seen_fps):
+            uk = str(m.get("url_key") or "")
+            sha = str(m.get("sha256") or "")
+            if uk and any(uk == p.get("url_key") for p in seen_fps):
+                return ["duplicate_photo_url_reused"]
+            if sha and any(sha == p.get("sha256") for p in seen_fps):
+                return ["duplicate_photo_sha_reused"]
+            return ["duplicate_photo_perceptual_reused"]
+        seen_fps.append(m)
     return []
 
 

@@ -492,6 +492,9 @@ def _merge_used_images(
                     "url_key": uk,
                     "sha256": str(item.get("sha256") or ""),
                     "dhash": str(item.get("dhash") or ""),
+                    "ahash": str(item.get("ahash") or ""),
+                    "cdhash": str(item.get("cdhash") or ""),
+                    "luma12": str(item.get("luma12") or ""),
                 }
             )
             if uk:

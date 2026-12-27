@@ -1164,15 +1164,115 @@ def _image_url_key(url: str) -> str:
     return _image_dedup_key(url)
 
 
+def _flat_gray_pixels(gray: Image.Image) -> list[int]:
+    if hasattr(gray, "get_flattened_data"):
+        return list(gray.get_flattened_data())
+    return list(gray.getdata())
+
+
 def _compute_dhash(img: Image.Image) -> str:
     gray = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
-    pixels = list(gray.getdata())
+    pixels = _flat_gray_pixels(gray)
     bits = 0
     for row in range(8):
         offset = row * 9
         for col in range(8):
             bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
     return f"{bits:016x}"
+
+
+def _compute_ahash(img: Image.Image) -> str:
+    gray = img.convert("L").resize((8, 8), Image.Resampling.BILINEAR)
+    pixels = _flat_gray_pixels(gray)
+    avg = sum(pixels) / max(len(pixels), 1)
+    bits = 0
+    for p in pixels:
+        bits = (bits << 1) | (1 if p > avg else 0)
+    return f"{bits:016x}"
+
+
+def _compute_center_dhash(img: Image.Image, frac: float = 0.76) -> str:
+    w, h = img.size
+    cw, ch = max(9, int(w * frac)), max(8, int(h * frac))
+    left, top = max(0, (w - cw) // 2), max(0, (h - ch) // 2)
+    return _compute_dhash(img.crop((left, top, left + cw, top + ch)))
+
+
+def _compute_luma12_b64(img: Image.Image) -> str:
+    gray = img.convert("L").resize((12, 12), Image.Resampling.BILINEAR)
+    return base64.b64encode(bytes(_flat_gray_pixels(gray))).decode("ascii")
+
+
+def _compute_orb_signature(img: Image.Image) -> tuple[Any, Any] | None:
+    """Compute in-memory ORB keypoints/descriptors to catch split-collages, zooms & corner logos."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return None
+    try:
+        gray = np.asarray(img.convert("L"), dtype=np.uint8)
+        h, w = gray.shape[:2]
+        scale = 480.0 / max(w, h, 1)
+        if scale < 1.0:
+            gray = cv2.resize(gray, (max(16, int(w * scale)), max(16, int(h * scale))))
+        orb = cv2.ORB_create(nfeatures=600)
+        kp, des = orb.detectAndCompute(gray, None)
+        if des is None or len(kp) < 8:
+            return None
+        pts = np.float32([p.pt for p in kp])
+        return (pts, des)
+    except Exception:
+        return None
+
+
+def _orb_ransac_inliers(sig_a: Any, sig_b: Any) -> tuple[int, int]:
+    """Return (good_matches, ransac_inliers) between two in-memory ORB signatures."""
+    if not sig_a or not sig_b:
+        return (0, 0)
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return (0, 0)
+    try:
+        pts1, des1 = sig_a
+        pts2, des2 = sig_b
+        if des1 is None or des2 is None or len(pts1) < 8 or len(pts2) < 8:
+            return (0, 0)
+        matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+        matches = matcher.knnMatch(des1, des2, k=2)
+        good = [m for pair in matches if len(pair) == 2 for m, n in [pair] if m.distance < 0.75 * n.distance]
+        if len(good) < 12:
+            return (len(good), 0)
+        src = np.float32([pts1[m.queryIdx] for m in good]).reshape(-1, 1, 2)
+        dst = np.float32([pts2[m.trainIdx] for m in good]).reshape(-1, 1, 2)
+        _, mask = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
+        inliers = int(mask.ravel().sum()) if mask is not None else 0
+        return (len(good), inliers)
+    except Exception:
+        return (0, 0)
+
+
+def _luma12_corr(b64_a: str, b64_b: str) -> float:
+    if not b64_a or not b64_b:
+        return 0.0
+    try:
+        raw_a = base64.b64decode(b64_a)
+        raw_b = base64.b64decode(b64_b)
+    except Exception:
+        return 0.0
+    if len(raw_a) != len(raw_b) or len(raw_a) < 16:
+        return 0.0
+    n = len(raw_a)
+    ma = sum(raw_a) / n
+    mb = sum(raw_b) / n
+    num = sum((x - ma) * (y - mb) for x, y in zip(raw_a, raw_b))
+    da = sum((x - ma) ** 2 for x in raw_a) ** 0.5
+    db = sum((y - mb) ** 2 for y in raw_b) ** 0.5
+    if da * db <= 1e-6:
+        return 0.0
+    return num / (da * db)
 
 
 def _dhash_distance(h1: str, h2: str) -> int:
@@ -1185,19 +1285,39 @@ def _dhash_distance(h1: str, h2: str) -> int:
 
 
 def _is_image_fingerprint_duplicate(
-    cand: dict[str, str],
-    used_fingerprints: list[dict[str, str]],
+    cand: dict[str, Any],
+    used_fingerprints: list[dict[str, Any]],
 ) -> bool:
+    """Return True if candidate matches any prior photo by URL, SHA, hash, luma, or ORB+RANSAC geometry."""
     c_url = cand.get("url_key") or ""
     c_sha = cand.get("sha256") or ""
     c_dhash = cand.get("dhash") or ""
+    c_ahash = cand.get("ahash") or ""
+    c_cdhash = cand.get("cdhash") or ""
+    c_luma = cand.get("luma12") or ""
+    c_orb = cand.get("_orb_sig")
     for prev in used_fingerprints:
         if c_url and prev.get("url_key") and c_url == prev["url_key"]:
             return True
         if c_sha and prev.get("sha256") and c_sha == prev["sha256"]:
             return True
-        if c_dhash and prev.get("dhash") and _dhash_distance(c_dhash, prev["dhash"]) <= 6:
+        dd = _dhash_distance(c_dhash, prev.get("dhash") or "") if c_dhash and prev.get("dhash") else 64
+        aa = _dhash_distance(c_ahash, prev.get("ahash") or "") if c_ahash and prev.get("ahash") else 64
+        cc = _dhash_distance(c_cdhash, prev.get("cdhash") or "") if c_cdhash and prev.get("cdhash") else 64
+        if dd <= 12 or cc <= 10:
             return True
+        if aa <= 8 and dd <= 18:
+            return True
+        if c_luma and prev.get("luma12"):
+            corr = _luma12_corr(c_luma, prev["luma12"])
+            if corr >= 0.72:
+                return True
+            if corr >= 0.64 and (dd <= 18 or aa <= 10):
+                return True
+        if c_orb is not None and prev.get("_orb_sig") is not None:
+            good, inliers = _orb_ransac_inliers(c_orb, prev["_orb_sig"])
+            if inliers >= 14 and good >= 16:
+                return True
     return False
 
 
@@ -1243,6 +1363,10 @@ def download_validated_image(url: str, timeout: float = 12.0) -> dict[str, str] 
                 if ratio < 0.35 or ratio > 3.2:
                     continue
                 dhash = _compute_dhash(im)
+                ahash = _compute_ahash(im)
+                cdhash = _compute_center_dhash(im)
+                luma12 = _compute_luma12_b64(im)
+                orb_sig = _compute_orb_signature(im)
 
             sha = hashlib.sha256(raw).hexdigest()
             b64 = base64.b64encode(raw).decode("ascii")
@@ -1251,6 +1375,10 @@ def download_validated_image(url: str, timeout: float = 12.0) -> dict[str, str] 
                 "url_key": _image_url_key(url),
                 "sha256": sha,
                 "dhash": dhash,
+                "ahash": ahash,
+                "cdhash": cdhash,
+                "luma12": luma12,
+                "_orb_sig": orb_sig,
                 "data_uri": f"data:{ctype};base64,{b64}",
             }
         except Exception as exc:
@@ -1365,6 +1493,9 @@ def resolve_distinct_images(
                     "url_key": item["url_key"],
                     "sha256": item["sha256"],
                     "dhash": item["dhash"],
+                    "ahash": item["ahash"],
+                    "cdhash": item["cdhash"],
+                    "luma12": item["luma12"],
                 }
             )
 
