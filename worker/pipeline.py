@@ -1181,6 +1181,7 @@ def _execute_cycle_languages(
 def publish_next_from_queue(
     languages: tuple[str, ...] = ("en", "hi"),
     now_local: datetime | None = None,
+    format_filter: str | None = None,
 ) -> dict[str, Any]:
     """Publish at most one eligible queued item per language using Smart Scheduler rules."""
     cfg = get_settings()
@@ -1202,7 +1203,14 @@ def publish_next_from_queue(
         queue_items = store.get_approved_queue(lang)
         daily_counts = store.get_daily_publish_counts(lang, day_start_utc_iso)
         last_pub, last_fmt = store.get_last_published_info(lang)
-        decision = select_next_eligible_item(queue_items, daily_counts, last_pub, now, last_published_format=last_fmt)
+        decision = select_next_eligible_item(
+            queue_items,
+            daily_counts,
+            last_pub,
+            now,
+            last_published_format=last_fmt,
+            format_filter=format_filter,
+        )
         if not decision.eligible or not decision.item:
             skipped_reasons[lang] = decision.reason
             continue
@@ -1276,6 +1284,43 @@ def publish_next_from_queue(
     return {"published": len(published_items), "items": published_items, "skipped": skipped_reasons}
 
 
+def run_twitter_reel_cycle(
+    languages: tuple[str, ...] = ("en", "hi"),
+    publish: bool = True,
+    settings: Settings | None = None,
+    now_local: datetime | None = None,
+) -> dict[str, Any]:
+    """Ingest native-audio Twitter/X reels up to DAILY_QUOTAS['twitter_reel'] (10/day) and publish 1 per lang."""
+    cfg = settings or get_settings()
+    store = SupabaseStore(cfg)
+    if not store.enabled:
+        return {"enqueued": {}, "published": 0, "reason": "supabase_disabled"}
+
+    enqueued: dict[str, int] = {}
+    try:
+        from twitter_video_reel import ingest_twitter_reels_to_queue
+
+        enqueued = ingest_twitter_reels_to_queue(
+            store,
+            languages=languages,
+            daily_target=DAILY_QUOTAS["twitter_reel"],
+            cfg=cfg,
+        )
+        if any(enqueued.values()):
+            log.info("Twitter-only cycle enqueued native-audio reels: %s", enqueued)
+    except Exception as exc:
+        log.warning("Twitter-only ingestion error: %s", exc)
+
+    pub_res: dict[str, Any] = {"published": 0, "items": [], "skipped": {}}
+    if publish:
+        pub_res = publish_next_from_queue(
+            languages=languages,
+            now_local=now_local,
+            format_filter="twitter_reel",
+        )
+    return {"enqueued": enqueued, **pub_res}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="IGnews Automator Cycled Cloud Pipeline")
     parser.add_argument("--lang", default="all", choices=("all", "en", "hi"), help="Language profile to run")
@@ -1288,10 +1333,16 @@ def main() -> int:
     parser.add_argument("--carousel-style", default="style1", choices=("style1", "style2", "magazine", "classic"), help="Carousel style (default style1 6-slide magazine)")
     parser.add_argument("--force", action="store_true", help="Re-render stories even if already processed")
     parser.add_argument("--scheduled", action="store_true", help="Mark as spaced Smart Scheduler run and deduplicate per IST slot")
+    parser.add_argument("--twitter-only", action="store_true", help="Ingest up to DAILY_QUOTAS['twitter_reel'] (10/day) native-audio X reels and publish 1 per lang")
     args = parser.parse_args()
 
     pw, ph = (int(x) for x in args.size.split("x"))
     langs: tuple[str, ...] = ("en", "hi") if args.lang == "all" else (args.lang,)
+    if args.twitter_only:
+        tw_summary = run_twitter_reel_cycle(languages=langs, publish=not args.no_publish)
+        print(json.dumps(tw_summary, indent=2))
+        print(f"Twitter-only cycle enqueued={tw_summary.get('enqueued')} published={tw_summary.get('published', 0)}.")
+        return 0
     summary = run_cycle(
         languages=langs,
         posts_per_language=args.count,

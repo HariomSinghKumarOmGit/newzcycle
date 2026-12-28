@@ -6,6 +6,10 @@ on:
     # 22:32 UTC = 04:02 IST; 00,02,04,06,08,10,12,14,16:32 UTC = 06,08,10,12,14,16,18,20,22:02 IST
     - cron: "32 22 * * *"
     - cron: "32 0,2,4,6,8,10,12,14,16 * * *"
+    # Dedicated Twitter/X Native-Audio Reels: 10 staggered odd-hour IST slots (05,07,09,11,13,15,17,19,21,23:02 IST)
+    # Keeps normal reels at their exact existing even-hour times while adding +6 Twitter reels/day (10/day/channel).
+    - cron: "32 23 * * *"
+    - cron: "32 1,3,5,7,9,11,13,15,17 * * *"
     # Daily 6:00 PM IST 6-Slide Magazine Carousel (12:30 UTC = 18:00 IST)
     - cron: "30 12 * * *"
   repository_dispatch:
@@ -43,7 +47,13 @@ permissions:
 
 jobs:
   run-pipeline:
-    if: github.event_name != 'schedule' || github.event.schedule != '30 12 * * *'
+    if: >-
+      github.event_name != 'schedule' ||
+      (
+        github.event.schedule != '30 12 * * *' &&
+        github.event.schedule != '32 23 * * *' &&
+        github.event.schedule != '32 1,3,5,7,9,11,13,15,17 * * *'
+      )
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
@@ -137,3 +147,38 @@ jobs:
           PUBLISH_MODE: post
         run: |
           python3 pipeline.py --lang all --count 1 --template "${{ steps.check_day.outputs.style }}"
+
+  run-twitter-reels:
+    if: >-
+      github.event_name == 'schedule' &&
+      (
+        github.event.schedule == '32 23 * * *' ||
+        github.event.schedule == '32 1,3,5,7,9,11,13,15,17 * * *'
+      )
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/hariomsinghkumaromgit/newzcycle-worker:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ingest & Publish Staggered Twitter/X Native-Audio Reels (EN + HI)
+        working-directory: worker
+        env:
+          BRAND_NAME: ${{ vars.BRAND_NAME || 'ZENNEWS' }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@zennews.daily' }}
+          BRAND_MARK: ${{ vars.BRAND_MARK || 'ZN' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          IG_EN_USER_ID: ${{ secrets.IG_EN_USER_ID }}
+          IG_EN_ACCESS_TOKEN: ${{ secrets.IG_EN_ACCESS_TOKEN }}
+          IG_HI_USER_ID: ${{ secrets.IG_HI_USER_ID }}
+          IG_HI_ACCESS_TOKEN: ${{ secrets.IG_HI_ACCESS_TOKEN }}
+        run: |
+          python3 pipeline.py --lang all --twitter-only

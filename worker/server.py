@@ -20,8 +20,8 @@ from config import Settings, get_settings
 from music_and_reel import ensure_music_bank
 from news_extractor import scrape_news_profile
 from analytics_engine import sync_analytics_for_recent_posts
-from pipeline import _load_automation_state, publish_next_from_queue, run_cycle
-from smart_scheduler import DAILY_QUOTAS, get_scheduled_slot_id, is_quiet_hours, is_scheduled_slot_hour
+from pipeline import _load_automation_state, publish_next_from_queue, run_cycle, run_twitter_reel_cycle
+from smart_scheduler import DAILY_QUOTAS, get_scheduled_slot_id, is_quiet_hours, is_scheduled_slot_hour, is_twitter_slot_hour
 from twitter_video_reel import generate_local_twitter_reel_previews, ingest_twitter_reels_to_queue
 from post_renderer import TEMPLATES
 from supabase_store import SupabaseStore
@@ -34,6 +34,7 @@ _scheduler_thread: threading.Thread | None = None
 _scheduler_status: dict[str, Any] = {
     "enabled": False,
     "last_slot": "",
+    "last_twitter_slot": "",
     "last_run_at": "",
     "last_error": "",
     "slot_attempts": {},
@@ -158,6 +159,26 @@ def _scheduler_loop() -> None:
                         )
                 except Exception as exc:
                     log.warning("Daily 6 PM carousel tick error: %s", exc)
+                finally:
+                    _run_lock.release()
+
+            # Staggered odd-hour IST Twitter/X native-audio reel slots (05, 07, 09, 11, 13, 15, 17, 19, 21, 23 IST = 10/day)
+            tw_slot_id = now_local.strftime("%Y-%m-%d-%H")
+            if (
+                in_window
+                and is_twitter_slot_hour(now_local.hour)
+                and now_local.minute <= 20
+                and _scheduler_status["last_twitter_slot"] != tw_slot_id
+                and _run_lock.acquire(blocking=False)
+            ):
+                try:
+                    log.info("Scheduler triggering staggered Twitter/X native-audio reel slot %s", tw_slot_id)
+                    tw_res = run_twitter_reel_cycle(languages=("en", "hi"), publish=True, settings=cfg, now_local=now_local)
+                    _scheduler_status["last_twitter_slot"] = tw_slot_id
+                    if tw_res.get("published", 0) > 0:
+                        log.info("Twitter slot %s published %d reel(s): %s", tw_slot_id, tw_res["published"], tw_res.get("items"))
+                except Exception as exc:
+                    log.warning("Staggered Twitter reel tick error for %s: %s", tw_slot_id, exc)
                 finally:
                     _run_lock.release()
 

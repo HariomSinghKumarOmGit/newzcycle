@@ -883,18 +883,41 @@ _MASALA_KEYWORDS = (
     "ट्रेलर", "मूवी", "फिल्म", "बॉक्स ऑफिस", "मीम", "ट्रोल",
 )
 
+_LIFESTYLE_DEBATE_KEYWORDS = (
+    "dating", "relationship", "red flag", "breakup", "marriage", "nightlife", "party",
+    "club", "luxury", "rich", "billionaire", "money", "salary", "hustle", "ambition",
+    "lifestyle", "gen z", "podcast", "hot take", "unpopular opinion", "debate",
+    "fitness", "travel", "cafe", "rent", "spending", "flex", "greed", "corporate",
+    "रिलेशनशिप", "डेटिंग", "शादी", "ब्रेकअप", "लाइफस्टाइल", "पार्टी", "नाइटलाइफ",
+    "पैसा", "सैलरी", "अमीर", "लक्ज़री", "पॉडकास्ट", "बहस", "युवा", "जॉब",
+)
+
+# Guardrail filter: skip extreme slurs or sexually explicit clips during automated X discovery
+_BLOCKED_DISCOVERY_TERMS = (
+    "porn", "xxx", "nsfw", "nude", "naked", "onlyfans", "sex tape", "leaked mms",
+    "rape", "kill all", "death to", "behead", "hate speech", "racial slur",
+    "अश्लील", "एमएमएस", "बलात्कार", "नग्न",
+)
+
+
+def _is_safe_candidate(title: str) -> bool:
+    low = f" {(title or '').lower()} "
+    return not any(term in low for term in _BLOCKED_DISCOVERY_TERMS)
+
 
 def _score_twitter_candidate(title: str, handle: str, language: str) -> int:
-    """Score X video candidates higher for masala/drama/pop-culture + shocking/breaking clips."""
+    """Score X video candidates higher for high-retention news, drama, culture & lifestyle debates."""
     text = f" {(title or '').lower()} "
     score = 76
     masala_hits = sum(1 for kw in _MASALA_KEYWORDS if kw in text)
     pol_hits = sum(1 for kw in _POLITICAL_KEYWORDS if kw in text)
     shock_hits = sum(1 for kw in _SHOCK_OUTRAGE_KEYWORDS if kw in text)
+    life_hits = sum(1 for kw in _LIFESTYLE_DEBATE_KEYWORDS if kw in text)
     score += min(14, masala_hits * 5)
     score += min(10, pol_hits * 3)
     score += min(12, shock_hits * 4)
-    if (masala_hits > 0 or pol_hits > 0) and shock_hits > 0:
+    score += min(12, life_hits * 4)
+    if (masala_hits > 0 or pol_hits > 0 or life_hits > 0) and shock_hits > 0:
         score += 4
     known_handles = {h.lower() for h in TWITTER_HANDLES.get(language, [])}
     if (handle or "").lower() in known_handles:
@@ -902,23 +925,25 @@ def _score_twitter_candidate(title: str, handle: str, language: str) -> int:
     return min(98, score)
 
 
-def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[dict[str, Any]]:
-    """Fetch 60% masala/drama/Bollywood/cricket/viral + 40% breaking political video tweets."""
+def fetch_trending_twitter_videos(language: str = "en", limit: int = 16) -> list[dict[str, Any]]:
+    """Fetch trending news, pop-culture, viral reactions, and safe lifestyle/debate X video tweets."""
     candidates: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
-    pool_limit = max(limit * 3, 24)
+    pool_limit = max(limit * 3, 36)
 
     queries = (
         [
             "site:x.com+(bollywood+OR+SRK+OR+Salman+OR+Deepika+OR+%22Bigg+Boss%22+OR+teaser+OR+trailer)+(video+OR+viral+OR+reaction)",
             "site:x.com+(Samay+Raina+OR+meme+OR+roast+OR+controversy+OR+Kohli+OR+Dhoni+OR+IPL)+(video+OR+viral+OR+clip)",
+            "site:x.com+(dating+OR+relationship+OR+%22red+flag%22+OR+nightlife+OR+luxury+OR+billionaire+OR+podcast+OR+hustle)+(video+OR+viral+OR+debate+OR+India)",
             "site:x.com+%22viral+video%22+OR+%22caught+on+camera%22+OR+%22Wait+for+the+end%22+India",
-            "site:x.com+(parliament+OR+Modi+OR+Trump+OR+minister+OR+election)+(video+OR+viral+OR+clash+OR+slams)",
+            "site:x.com+(parliament+OR+Modi+OR+Trump+OR+minister+OR+election+OR+breaking)+(video+OR+viral+OR+clash+OR+slams)",
         ]
         if language == "en"
         else [
             "site:x.com+(%E0%A4%AC%E0%A5%89%E0%A4%B2%E0%A5%80%E0%A4%B5%E0%A5%81%E0%A4%A1+OR+%E0%A4%B6%E0%A4%BE%E0%A4%B9%E0%A4%B0%E0%A5%81%E0%A4%96+OR+%E0%A4%B8%E0%A4%B2%E0%A4%AE%E0%A4%BE%E0%A4%A8+OR+%E0%A4%AC%E0%A4%BF%E0%A4%97+%E0%A4%AC%E0%A5%89%E0%A4%B8)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2)",
             "site:x.com+(%E0%A4%B5%E0%A4%BF%E0%A4%B0%E0%A4%BE%E0%A4%9F+OR+%E0%A4%A7%E0%A5%8B%E0%A4%A8%E0%A5%80+OR+%E0%A4%86%E0%A4%88%E0%A4%AA%E0%A5%80%E0%A4%8F%E0%A4%B2+OR+%E0%A4%AE%E0%A5%80%E0%A4%AE)+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
+            "site:x.com+(%E0%A4%B2%E0%A4%BE%E0%A4%87%E0%A4%AB%E0%A4%B8%E0%A5%8D%E0%A4%9F%E0%A4%BE%E0%A4%87%E0%A4%B2+OR+%E0%A4%B0%E0%A4%BF%E0%A4%B2%E0%A5%87%E0%A4%B6%E0%A4%A8%E0%A4%B6%E0%A4%BF%E0%A4%AA+OR+%E0%A4%B6%E0%A4%BE%E0%A4%A6%E0%A5%80+OR+%E0%A4%AA%E0%A5%88%E0%A4%B8%E0%A4%BE+OR+%E0%A4%AA%E0%A5%89%E0%A4%A1%E0%A4%95%E0%A4%BE%E0%A4%B8%E0%A5%8D%E0%A4%9F)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2)",
             "site:x.com+%E0%A4%B5%E0%A4%BE%E0%A4%AF%E0%A4%B0%E0%A4%B2+%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B",
             "site:x.com+(%E0%A4%AE%E0%A5%8B%E0%A4%A6%E0%A5%80+OR+%E0%A4%B0%E0%A4%BE%E0%A4%B9%E0%A5%81%E0%A4%B2+OR+%E0%A4%B8%E0%A4%82%E0%A4%B8%E0%A4%A6+OR+%E0%A4%B8%E0%A4%B0%E0%A4%95%E0%A4%BE%E0%A4%B0)+(%E0%A4%B5%E0%A5%80%E0%A4%A1%E0%A4%BF%E0%A4%AF%E0%A5%8B+OR+%E0%A4%B9%E0%A4%82%E0%A4%97%E0%A4%BE%E0%A4%AE%E0%A4%BE+OR+%E0%A4%AC%E0%A4%B5%E0%A4%BE%E0%A4%B2)",
         ]
@@ -947,6 +972,8 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                 handle_m = re.search(r"x\.com/([A-Za-z0-9_]+)/status/", x_link)
                 handle = handle_m.group(1) if handle_m else "X"
                 clean_title = _clean_tweet_headline(title, max_chars=135)
+                if not _is_safe_candidate(clean_title):
+                    continue
                 # Keep Hindi Devanagari tweets out of the English channel
                 if language == "en" and re.search(r"[\u0900-\u097F]", clean_title):
                     continue
@@ -994,6 +1021,8 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
                         continue
                     seen_urls.add(x_link)
                     clean_title = _clean_tweet_headline(re.sub(r"<[^>]+>", " ", title), max_chars=135)
+                    if not _is_safe_candidate(clean_title):
+                        continue
                     sid = "tw_" + hashlib.sha1(x_link.encode("utf-8")).hexdigest()[:14]
                     candidates.append({
                         "story_id": sid,
@@ -1016,8 +1045,62 @@ def fetch_trending_twitter_videos(language: str = "en", limit: int = 8) -> list[
     return candidates[:limit]
 
 
+def _probe_audio_stream(video_path: Path) -> dict[str, Any]:
+    """Return metadata about the first audio stream in `video_path`, or {} if silent/missing."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not video_path.exists():
+        return {}
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe, "-v", "error",
+                "-select_streams", "a:0",
+                "-show_entries", "stream=codec_name,channels,sample_rate,duration",
+                "-of", "json",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            return {}
+        streams = (json.loads(proc.stdout or "{}").get("streams")) or []
+        return streams[0] if streams else {}
+    except Exception:
+        return {}
+
+
+def extract_native_audio(raw_video: Path, out_m4a: Path, max_duration_sec: int = 45) -> Path | None:
+    """Extract and loudness-normalize the native audio track directly from a Twitter/X video."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not raw_video.exists():
+        return None
+    if not _probe_audio_stream(raw_video):
+        return None
+
+    out_m4a.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg, "-y",
+        "-t", str(max_duration_sec),
+        "-i", str(raw_video),
+        "-vn",
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:a", "aac",
+        "-b:a", "160k",
+        "-ar", "44100",
+        "-ac", "2",
+        str(out_m4a),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0 or not out_m4a.exists() or out_m4a.stat().st_size < 1024:
+        out_m4a.unlink(missing_ok=True)
+        return None
+    return out_m4a
+
+
 def download_twitter_video(tweet_url: str, out_mp4: Path) -> Path:
-    """Download a Twitter/X video using yt-dlp."""
+    """Download a Twitter/X video using yt-dlp, preserving its native audio track."""
     yt_dlp = shutil.which("yt-dlp")
     if not yt_dlp:
         raise RuntimeError("yt-dlp is not installed on PATH")
@@ -1026,7 +1109,7 @@ def download_twitter_video(tweet_url: str, out_mp4: Path) -> Path:
         yt_dlp,
         "--no-playlist",
         "--max-filesize", "80M",
-        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[ext=mp4]/b",
         "--merge-output-format", "mp4",
         "-o", str(out_mp4),
         tweet_url,
@@ -1046,8 +1129,9 @@ def build_branded_twitter_reel(
     brand_name: str = "ZENNEWS",
     brand_handle: str = "@zennews.daily",
     max_duration_sec: int = 45,
+    require_native_audio: bool = False,
 ) -> Path:
-    """Composite a raw Twitter/X video into a 9:16 1080x1920 ZENNEWS branded Reel."""
+    """Composite a raw Twitter/X video into a 9:16 1080x1920 ZENNEWS Reel with extracted native audio."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg is not installed on PATH")
@@ -1057,8 +1141,13 @@ def build_branded_twitter_reel(
 
     overlay_png = out_mp4.with_suffix(".overlay.png")
     mask_png = out_mp4.with_suffix(".mask.png")
+    native_audio_m4a = out_mp4.with_suffix(".native_audio.m4a")
 
     try:
+        extracted_audio = extract_native_audio(raw_video, native_audio_m4a, max_duration_sec=max_duration_sec)
+        if require_native_audio and not extracted_audio:
+            raise RuntimeError(f"no_native_audio: clip {raw_video.name} has no native audio stream")
+
         _, (fg_x, fg_y, fg_w, fg_h) = render_twitter_reel_overlay(
             overlay_png,
             headline=headline,
@@ -1116,18 +1205,25 @@ def build_branded_twitter_reel(
             "-i", str(raw_video),
             "-loop", "1", "-i", str(overlay_png),
             "-loop", "1", "-i", str(mask_png),
+        ]
+        if extracted_audio:
+            cmd.extend(["-i", str(extracted_audio)])
+            audio_map = ["-map", "3:a:0", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"]
+        else:
+            audio_map = ["-map", "0:a?", "-c:a", "aac", "-b:a", "128k"]
+
+        cmd.extend([
             "-filter_complex", filter_complex,
             "-map", "[outv]",
-            "-map", "0:a?",
+            *audio_map,
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-crf", "22",
             "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "128k",
+            "-shortest",
             "-movflags", "+faststart",
             str(out_mp4),
-        ]
+        ])
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if proc.returncode != 0 or not out_mp4.exists():
             raise RuntimeError(f"FFmpeg branded twitter reel failed: {proc.stderr[-350:]}")
@@ -1135,6 +1231,7 @@ def build_branded_twitter_reel(
     finally:
         overlay_png.unlink(missing_ok=True)
         mask_png.unlink(missing_ok=True)
+        native_audio_m4a.unlink(missing_ok=True)
 
 
 def _build_local_demo_clip(raw_mp4: Path, language: str = "en") -> Path:
@@ -1265,10 +1362,10 @@ def generate_local_twitter_reel_previews(
 def ingest_twitter_reels_to_queue(
     store: Any,
     languages: tuple[str, ...] = ("en", "hi"),
-    daily_target: int = 4,
+    daily_target: int = 10,
     cfg: Settings | None = None,
 ) -> dict[str, int]:
-    """Ensure up to `daily_target` (4/day) branded Twitter/X reels are queued per language."""
+    """Ensure up to `daily_target` (10/day) native-audio branded Twitter/X reels are queued per language."""
     settings = cfg or get_settings()
     if not store.enabled:
         return {}
@@ -1288,7 +1385,7 @@ def ingest_twitter_reels_to_queue(
             continue
 
         recent_48h = store.get_recent_stories_48h(lang)
-        candidates = fetch_trending_twitter_videos(language=lang, limit=max(16, daily_target * 4))
+        candidates = fetch_trending_twitter_videos(language=lang, limit=max(24, daily_target * 3))
         added = 0
         work_dir = settings.output_dir / "twitter_reels" / lang
 
@@ -1312,6 +1409,7 @@ def ingest_twitter_reels_to_queue(
                     language=lang,
                     brand_name=settings.brand_name,
                     brand_handle=settings.brand_handle,
+                    require_native_audio=True,
                 )
                 obj_key = f"reels/{lang}/{sid}_twitter.mp4"
                 public_url = store.upload_media(branded_mp4, obj_key, "video/mp4")
@@ -1326,9 +1424,19 @@ def ingest_twitter_reels_to_queue(
                 store.upsert_story(cand)
 
                 if lang == "hi":
-                    caption = f"{cand['title']} 👀\n\nअपने ग्रुप चैट में भेज दो और कमेंट में राय बताओ 🔥\n\nVia @{cand['handle']} on X\n#TrendingIndia #ViralVideo #HindiNews #BollywoodMasala #ZenNews"
+                    caption = (
+                        f"{cand['title']} 👀\n\n"
+                        "आप किस साइड हैं? कमेंट में अपनी राय बताओ और अपने ग्रुप चैट में भेज दो 🔥\n\n"
+                        f"Via @{cand['handle']} on X (Original Audio)\n"
+                        "#TrendingIndia #ViralVideo #HindiNews #LifestyleIndia #ZenNews"
+                    )
                 else:
-                    caption = f"{cand['title']} 👀\n\nSend This To Your Group Chat & Drop Your Take Below 🔥\n\nVia @{cand['handle']} on X\n#ViralVideo #TrendingIndia #PopCulture #IndiaBuzz #ZenNews"
+                    caption = (
+                        f"{cand['title']} 👀\n\n"
+                        "Agree or Disagree? Drop Your Take Below & Send This To Your Group Chat 🔥\n\n"
+                        f"Via @{cand['handle']} on X (Original Audio)\n"
+                        "#ViralVideo #TrendingIndia #PopCulture #LifestyleDebate #ZenNews"
+                    )
                 store.enqueue_post({
                     "story_id": sid,
                     "language": lang,
@@ -1341,7 +1449,8 @@ def ingest_twitter_reels_to_queue(
                     "payload": {
                         "reel_public_url": public_url,
                         "caption": caption,
-                        "audio_name": f"{settings.brand_name} • X Trending",
+                        "audio_name": f"{settings.brand_name} • @{cand['handle']} Original Audio",
+                        "has_native_audio": True,
                         "temp_keys": [obj_key],
                         "tweet_url": cand["url"],
                     },

@@ -6,22 +6,24 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 4 Reels + 2 Posts + 1 Carousel + 4 Twitter Reels per day
+# Daily quotas per language (EN & HI) — ZENNEWS 2.0: 4 Reels + 2 Posts + 1 Carousel + 10 Twitter Reels per day
 DAILY_QUOTAS: dict[str, int] = {
     "reel": 4,
     "post": 2,
     "carousel": 1,
-    "twitter_reel": 4,
+    "twitter_reel": 10,
 }
 
 POST_FORMATS = {"post", "carousel"}
 REEL_FORMATS = {"reel", "twitter_reel"}
 
-MIN_GAP_MINUTES = 75          # 60-90 min between feed uploads
+MIN_GAP_MINUTES = 75          # 60-90 min between normal feed uploads
+TWITTER_REEL_GAP_MINUTES = 45 # Interleaved gap so +6 Twitter reels never shift normal reels
 BREAKING_GAP_MINUTES = 30     # Controlled breaking-news exception
 QUIET_HOURS_START = 0         # 12:00 AM
 QUIET_HOURS_END = 4           # 04:00 AM (exclusive)
 MAX_RETRIES = 3               # Move to failed queue after 3 failed attempts
+TWITTER_SLOT_HOURS: tuple[int, ...] = (5, 7, 9, 11, 13, 15, 17, 19, 21, 23)  # 10 staggered IST slots
 
 
 def _format_group(fmt: str) -> str:
@@ -49,6 +51,11 @@ def is_scheduled_slot_hour(
     """Return True when `hour` falls on a spaced Smart Scheduler slot (e.g. 4, 6, ..., 22)."""
     step = max(1, interval_hours)
     return start_hour <= hour <= end_hour and (hour - start_hour) % step == 0
+
+
+def is_twitter_slot_hour(hour: int) -> bool:
+    """Return True on the 10 staggered odd-hour IST Twitter/X reel slots (5, 7, ..., 23)."""
+    return hour in TWITTER_SLOT_HOURS
 
 
 def get_scheduled_slot_id(
@@ -86,6 +93,7 @@ def select_next_eligible_item(
     last_published_at: datetime | None,
     now_local: datetime,
     last_published_format: str | None = None,
+    format_filter: str | None = None,
 ) -> ScheduleDecision:
     """Select the highest-priority eligible item respecting quotas, quiet hours, alternation, and spacing."""
     if is_quiet_hours(now_local):
@@ -93,10 +101,12 @@ def select_next_eligible_item(
 
     now_utc = now_local.astimezone(timezone.utc)
 
-    # Filter approved items that haven't exceeded retry limit
+    # Filter approved items that haven't exceeded retry limit (and optional format_filter)
     candidates = [
         item for item in queue_items
-        if item.get("status") == "approved" and int(item.get("retry_count") or 0) < MAX_RETRIES
+        if item.get("status") == "approved"
+        and int(item.get("retry_count") or 0) < MAX_RETRIES
+        and (format_filter is None or str(item.get("format") or "post") == format_filter)
     ]
     if not candidates:
         return ScheduleDecision(eligible=False, reason="queue_empty")
@@ -130,7 +140,12 @@ def select_next_eligible_item(
         if last_published_at is not None:
             last_utc = last_published_at.astimezone(timezone.utc) if last_published_at.tzinfo else last_published_at.replace(tzinfo=timezone.utc)
             elapsed_min = (now_utc - last_utc).total_seconds() / 60.0
-            required_gap = BREAKING_GAP_MINUTES if (item.get("is_breaking") and int(item.get("score") or 0) >= 90) else MIN_GAP_MINUTES
+            if item.get("is_breaking") and int(item.get("score") or 0) >= 90:
+                required_gap = BREAKING_GAP_MINUTES
+            elif fmt == "twitter_reel" or last_published_format == "twitter_reel":
+                required_gap = TWITTER_REEL_GAP_MINUTES
+            else:
+                required_gap = MIN_GAP_MINUTES
             if elapsed_min < required_gap:
                 return ScheduleDecision(
                     eligible=False,
